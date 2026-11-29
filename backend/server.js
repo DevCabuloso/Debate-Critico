@@ -511,8 +511,9 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
   if (!minicourseCompletion) {
     const { data: existingCycles, error: cyclesError } = await supabase
       .from('user_cycles')
-      .select('id')
+      .select('id, video_id')
       .eq('user_id', req.user.id)
+      .neq('video_id', videoId)
       .limit(1);
     if (cyclesError) return handleDatabaseError(res, cyclesError);
     if (existingCycles && existingCycles.length > 0) {
