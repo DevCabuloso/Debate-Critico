@@ -315,7 +315,7 @@ app.get('/api/v1/health', (req, res) => {
 app.get('/api/v1/videos', asyncRoute(async (req, res) => {
   const { data, error } = await supabase
     .from('videos')
-    .select('id, title, description, youtube_url, youtube_id, duration_seconds, language, status, embeddable, video_category_relations(video_categories(name))')
+    .select('id, title, description, media_type, content_text, youtube_url, youtube_id, duration_seconds, language, status, embeddable, video_category_relations(video_categories(name))')
     .eq('status', 'PUBLISHED')
     .is('deleted_at', null)
     .order('created_at', { ascending: false });
@@ -327,7 +327,7 @@ app.get('/api/v1/videos', asyncRoute(async (req, res) => {
 app.get('/api/v1/videos/:id', asyncRoute(async (req, res) => {
   const { data, error } = await supabase
     .from('videos')
-    .select('id, title, description, youtube_url, youtube_id, duration_seconds, language, status, embeddable, video_category_relations(video_categories(name))')
+    .select('id, title, description, media_type, content_text, youtube_url, youtube_id, duration_seconds, language, status, embeddable, video_category_relations(video_categories(name))')
     .eq('id', req.params.id)
     .eq('status', 'PUBLISHED')
     .is('deleted_at', null)
