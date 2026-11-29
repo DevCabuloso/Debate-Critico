@@ -1,6 +1,8 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { Editor, EditorContent } from '@tiptap/vue-3';
+import StarterKit from '@tiptap/starter-kit';
 import { api } from '../lib/api';
 import { clearSession, session } from '../lib/session';
 import AppHeader from '../components/AppHeader.vue';
@@ -12,6 +14,11 @@ const error = ref('');
 const notice = ref('');
 const videos = ref([]);
 const debate = reactive({ title: '', mediaType: 'VIDEO', youtubeUrl: '', contentText: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
+const editor = new Editor({
+  content: '',
+  extensions: [StarterKit],
+  onUpdate: ({ editor }) => { debate.contentText = editor.getHTML(); },
+});
 
 function fail(message) { error.value = message; notice.value = ''; }
 function succeed(message) { notice.value = message; error.value = ''; }
@@ -102,7 +109,17 @@ onMounted(loadAll);
             </template>
             <template v-else>
               <label class="field-label sm:col-span-2">Conteúdo do debate (texto)
-                <textarea v-model="debate.contentText" class="field" rows="12" placeholder="Digite ou cole o texto do debate aqui. Use quebras de linha para parágrafos." required></textarea>
+                <div class="tiptap-toolbar">
+                  <button type="button" :class="{ active: editor.isActive('bold') }" @click="editor.chain().focus().toggleBold().run()">B</button>
+                  <button type="button" :class="{ active: editor.isActive('italic') }" @click="editor.chain().focus().toggleItalic().run()">I</button>
+                  <button type="button" :class="{ active: editor.isActive('heading', { level: 2 }) }" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
+                  <button type="button" :class="{ active: editor.isActive('bulletList') }" @click="editor.chain().focus().toggleBulletList().run()">• Lista</button>
+                  <button type="button" :class="{ active: editor.isActive('orderedList') }" @click="editor.chain().focus().toggleOrderedList().run()">1. Lista</button>
+                  <button type="button" :class="{ active: editor.isActive('blockquote') }" @click="editor.chain().focus().toggleBlockquote().run()">Citação</button>
+                </div>
+                <div class="tiptap-editor field">
+                  <EditorContent :editor="editor" />
+                </div>
               </label>
             </template>
             <label class="field-label">Categorias <span class="font-normal text-[#78877f]">Separadas por vírgula</span><input v-model="debate.categories" class="field" placeholder="política, economia" /></label>
