@@ -3,6 +3,9 @@ import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Editor, EditorContent } from '@tiptap/vue-3';
 import StarterKit from '@tiptap/starter-kit';
+import { TextStyle } from '@tiptap/extension-text-style';
+import Color from '@tiptap/extension-color';
+import Underline from '@tiptap/extension-underline';
 import { api } from '../lib/api';
 import { clearSession, session } from '../lib/session';
 import AppHeader from '../components/AppHeader.vue';
@@ -14,9 +17,31 @@ const error = ref('');
 const notice = ref('');
 const videos = ref([]);
 const debate = reactive({ title: '', mediaType: 'VIDEO', youtubeUrl: '', contentText: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
+const FontSize = TextStyle.extend({
+  name: 'fontSize',
+  addAttributes() {
+    return {
+      fontSize: {
+        default: null,
+        parseHTML: element => element.style.fontSize || null,
+        renderHTML: attributes => {
+          if (!attributes.fontSize) return {};
+          return { style: `font-size: ${attributes.fontSize}` };
+        },
+      },
+    };
+  },
+  addCommands() {
+    return {
+      setFontSize: (size) => ({ chain }) => chain().setMark('textStyle', { fontSize: size }).run(),
+      unsetFontSize: () => ({ chain }) => chain().setMark('textStyle', { fontSize: null }).run(),
+    };
+  },
+});
+
 const editor = new Editor({
   content: '',
-  extensions: [StarterKit],
+  extensions: [StarterKit, TextStyle, FontSize, Color, Underline],
   onUpdate: ({ editor }) => { debate.contentText = editor.getHTML(); },
 });
 
@@ -112,10 +137,20 @@ onMounted(loadAll);
                 <div class="tiptap-toolbar">
                   <button type="button" :class="{ active: editor.isActive('bold') }" @click="editor.chain().focus().toggleBold().run()">B</button>
                   <button type="button" :class="{ active: editor.isActive('italic') }" @click="editor.chain().focus().toggleItalic().run()">I</button>
+                  <button type="button" :class="{ active: editor.isActive('underline') }" @click="editor.chain().focus().toggleUnderline().run()">U</button>
+                  <input type="color" @input="editor.chain().focus().setColor($event.target.value).run()" value="#20272b" title="Cor do texto" />
                   <button type="button" :class="{ active: editor.isActive('heading', { level: 2 }) }" @click="editor.chain().focus().toggleHeading({ level: 2 }).run()">H2</button>
                   <button type="button" :class="{ active: editor.isActive('bulletList') }" @click="editor.chain().focus().toggleBulletList().run()">• Lista</button>
                   <button type="button" :class="{ active: editor.isActive('orderedList') }" @click="editor.chain().focus().toggleOrderedList().run()">1. Lista</button>
                   <button type="button" :class="{ active: editor.isActive('blockquote') }" @click="editor.chain().focus().toggleBlockquote().run()">Citação</button>
+                  <select @change="editor.chain().focus().setFontSize($event.target.value).run()">
+                    <option value="">Tamanho da fonte</option>
+                    <option value="12px">Pequeno (12px)</option>
+                    <option value="14px">Normal (14px)</option>
+                    <option value="18px">Médio (18px)</option>
+                    <option value="24px">Grande (24px)</option>
+                    <option value="32px">Muito grande (32px)</option>
+                  </select>
                 </div>
                 <div class="tiptap-editor field">
                   <EditorContent :editor="editor" />
