@@ -252,7 +252,97 @@ function logout() {
 }
 
 function printModule() {
-  window.print();
+  const module = activeModule.value;
+  if (!module) return;
+
+  const win = window.open('', '_blank');
+  if (!win) return;
+
+  const lessonBlocks = module.lessons.map((lesson) => {
+    const sections = (lesson.sections || []).map((s) => `
+      <section style="margin-bottom:16px;">
+        <h3 style="font-size:14px;margin:12px 0 6px;">${escapeHtml(s.title)}</h3>
+        <p style="font-size:12px;line-height:1.6;margin:0 0 8px;">${escapeHtml(s.text)}</p>
+        ${s.example ? `<blockquote style="margin:8px 0;padding:8px 12px;border-left:3px solid #577968;font-style:italic;font-size:12px;">${escapeHtml(s.example)}</blockquote>` : ''}
+        ${s.attention ? `<p style="margin:8px 0;padding:8px 12px;border:1px solid #a8793140;background:#a879310b;font-size:12px;"><strong>Quadro de atenção:</strong> ${escapeHtml(s.attention)}</p>` : ''}
+        ${s.valid ? `<p style="margin:8px 0;font-size:12px;"><strong>Argumento mais bem sustentado:</strong> ${escapeHtml(s.valid)}</p>` : ''}
+        ${s.problem ? `<p style="margin:8px 0;font-size:12px;"><strong>Argumento problemático:</strong> ${escapeHtml(s.problem)}</p>` : ''}
+      </section>
+    `).join('');
+
+    return `
+      <article style="margin-bottom:24px;page-break-inside:avoid;">
+        <h2 style="font-size:16px;margin:0 0 4px;border-bottom:1px solid #dedbd2;padding-bottom:4px;">${escapeHtml(lesson.title)}</h2>
+        <p style="font-size:11px;color:#737873;margin:0 0 8px;">${escapeHtml(lesson.summary)} · ${lesson.minutes} min</p>
+        <div style="margin-bottom:8px;">
+          <strong style="font-size:11px;text-transform:uppercase;color:#737873;">Objetivos</strong>
+          <ul style="margin:4px 0 0;padding-left:18px;font-size:12px;">${lesson.objectives.map((o) => `<li>${escapeHtml(o)}</li>`).join('')}</ul>
+        </div>
+        ${sections}
+        <div style="margin:8px 0;padding:8px 12px;background:#f5f2ea;font-size:12px;"><strong>Macete:</strong> "${escapeHtml(lesson.trick)}"</div>
+        <div style="margin:8px 0;padding:8px 12px;background:#20272b;color:#f5f2ea;font-size:12px;">
+          <strong>Em síntese:</strong>
+          <ul style="margin:4px 0 0;padding-left:18px;">${lesson.takeaways.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  // Exercícios do módulo (questões de avaliação)
+  const exerciseBlocks = (module.questions || []).map((q, i) => `
+    <div style="margin-bottom:12px;font-size:12px;page-break-inside:avoid;">
+      <p style="margin:0 0 4px;"><strong>${i + 1}. ${escapeHtml(q.stem)}</strong></p>
+      ${q.options.map((opt, j) => `<p style="margin:0 0 2px;padding-left:16px;">${String.fromCharCode(65 + j)}) ${escapeHtml(opt)}</p>`).join('')}
+      <p style="margin:4px 0 0;padding-left:16px;color:#577968;"><em>Resposta correta: ${String.fromCharCode(65 + q.correct)}</em></p>
+    </div>
+  `).join('');
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Módulo ${module.number} — ${escapeHtml(module.title)}</title>
+<style>
+  body { font-family: "DM Sans", Inter, Arial, sans-serif; color: #20272b; max-width: 780px; margin: 0 auto; padding: 24px; }
+  h1 { font-family: Georgia, serif; font-size: 22px; margin: 0 0 4px; }
+  h2 { font-family: Georgia, serif; }
+  @media print { body { margin: 0; padding: 16px; } }
+</style>
+</head>
+<body>
+  <header style="margin-bottom:20px;">
+    <p style="font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#737873;margin:0;">ARGUMENTA · Módulo ${module.number}</p>
+    <h1>${escapeHtml(module.title)}</h1>
+    <p style="font-size:12px;color:#737873;margin:4px 0 0;">${escapeHtml(module.subtitle)}</p>
+    <p style="font-size:11px;color:#737873;margin:8px 0 0;">${module.lessons.length} aulas · ${module.questions.length} exercícios · 3 níveis</p>
+  </header>
+  ${lessonBlocks}
+  ${exerciseBlocks ? `
+  <section style="margin-top:24px;page-break-before:always;">
+    <h2 style="font-size:18px;margin:0 0 12px;border-bottom:2px solid #20272b;padding-bottom:6px;">Exercícios do módulo</h2>
+    ${exerciseBlocks}
+  </section>
+  ` : ''}
+  <footer style="margin-top:24px;padding-top:12px;border-top:1px solid #dedbd2;font-size:10px;color:#737873;">
+    ARGUMENTA · Pensamento crítico, não torcida. Exemplos fictícios, sem vínculo partidário.
+  </footer>
+</body>
+</html>`;
+
+  win.document.write(html);
+  win.document.close();
+  win.focus();
+  setTimeout(() => { win.print(); win.close(); }, 300);
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
 }
 
 onMounted(loadProgress);
