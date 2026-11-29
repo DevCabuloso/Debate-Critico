@@ -501,6 +501,28 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
   if (videoError) return handleDatabaseError(res, videoError);
   if (!video) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
 
+  // Verificar se o usuário já concluiu o minicurso (obrigatório para novos debates após o primeiro)
+  const { data: minicourseCompletion } = await supabase
+    .from('user_minicourse_completions')
+    .select('user_id')
+    .eq('user_id', req.user.id)
+    .maybeSingle();
+
+  if (!minicourseCompletion) {
+    const { data: existingCycles, error: cyclesError } = await supabase
+      .from('user_cycles')
+      .select('id')
+      .eq('user_id', req.user.id)
+      .limit(1);
+    if (cyclesError) return handleDatabaseError(res, cyclesError);
+    if (existingCycles && existingCycles.length > 0) {
+      return res.status(409).json({
+        code: 'MINICOURSE_REQUIRED',
+        message: 'Complete o minicurso antes de iniciar um novo debate.',
+      });
+    }
+  }
+
   const { data: quiz, error: quizError } = await supabase
     .from('quizzes')
     .select('id')
