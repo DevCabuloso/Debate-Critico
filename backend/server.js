@@ -1170,7 +1170,7 @@ app.get('/api/v1/admin/ai-jobs', ensureAuth, ensureAdmin, asyncRoute(async (req,
 app.get('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
   const { data, error } = await supabase
     .from('videos')
-    .select('id, title, description, youtube_url, youtube_id, duration_seconds, language, status, embeddable, video_category_relations(video_categories(name))')
+    .select('id, title, description, media_type, content_text, youtube_url, youtube_id, duration_seconds, language, status, embeddable, difficulty_level, equivalence_group, video_category_relations(video_categories(name))')
     .is('deleted_at', null)
     .order('created_at', { ascending: false });
   if (error) return handleDatabaseError(res, error);
@@ -1351,21 +1351,76 @@ app.get('/api/v1/admin/reports/overview', ensureAuth, ensureAdmin, asyncRoute(as
 }));
 
 app.patch('/api/v1/admin/videos/:id', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
-  const { status } = req.body || {};
-  if (!['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(status)) {
-    return res.status(400).json({ code: 'INVALID_STATUS', message: 'Status inválido.' });
+  const videoId = req.params.id;
+  const { status, title, description, mediaType, contentText, youtubeUrl, duration, categories, difficultyLevel, equivalenceGroup } = req.body || {};
+
+  const updateData = {};
+  if (title !== undefined) updateData.title = title.trim();
+  if (description !== undefined) updateData.description = description.trim();
+  if (status !== undefined) {
+    if (!['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(status)) {
+      return res.status(400).json({ code: 'INVALID_STATUS', message: 'Status inválido.' });
+    }
+    updateData.status = status;
   }
+  if (mediaType !== undefined) updateData.media_type = mediaType;
+  if (contentText !== undefined) {
+    if (mediaType === 'TEXT') {
+      updateData.content_text = contentText.trim();
+      if (updateData.content_text.length < 10) {
+        return res.status(400).json({ code: 'INVALID_CONTENT', message: 'O conteúdo do debate em texto deve ter pelo menos 10 caracteres.' });
+      }
+    } else {
+      updateData.content_text = null;
+    }
+  }
+  if (youtubeUrl !== undefined) updateData.youtube_url = youtubeUrl.trim();
+  if (duration !== undefined) updateData.duration_seconds = Number(duration);
+  if (categories !== undefined) {
+    updateData.categories = categories;
+    const catRows = await supabase.from('video_categories').select('id, name').in('name', categories.filter(Boolean));
+    if (catRows.error) return handleDatabaseError(res, catRows.error);
+    const knownNames = new Set((catRows.data || []).map(c => c.name));
+    for (const name of categories.filter(Boolean)) {
+      if (!knownNames.has(name)) {
+        const { data: inserted } = await supabase.from('video_categories').insert({ name }).select('id').single();
+        if (!inserted) return handleDatabaseError(res, { message: `Não foi possível criar categoria "${name}"` });
+        knownNames.add(name);
+      }
+    }
+    // Atualizar relações categoria-vídeo
+    const catByName = Object.fromEntries((catRows.data || []).map(c => [c.name, c.id]));
+    for (const name of categories.filter(Boolean)) {
+      if (!catByName[name]) continue;
+      await supabase.from('video_category_relations').delete().eq('video_id', videoId);
+    }
+    for (const name of categories.filter(Boolean)) {
+      const catId = catByName[name];
+      if (!catId) continue;
+      await supabase.from('video_category_relations').upsert({ video_id: videoId, category_id: catId }, { onConflict: 'video_id,category_id' });
+    }
+  }
+  if (difficultyLevel !== undefined) updateData.difficulty_level = Number(difficultyLevel);
+  if (equivalenceGroup !== undefined) updateData.equivalence_group = equivalenceGroup;
+
+  if (Object.keys(updateData).length === 0) {
+    return res.status(400).json({ code: 'NO_CHANGES', message: 'Nenhum campo para atualizar.' });
+  }
+
+  updateData.updated_at = new Date().toISOString();
+
   const { data, error } = await supabase
     .from('videos')
-    .update({ status, updated_at: new Date().toISOString() })
-    .eq('id', req.params.id)
+    .update(updateData)
+    .eq('id', videoId)
     .is('deleted_at', null)
-    .select('id, title, status')
+    .select('id, title, description, media_type, content_text, youtube_url, duration_seconds, language, status, embeddable, difficulty_level, equivalence_group')
     .maybeSingle();
+
   if (error) return handleDatabaseError(res, error);
   if (!data) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
-  await audit(req, 'VIDEO_STATUS_CHANGE', 'video', data.id, { title: data.title, status });
-  res.json({ ok: true, item: data });
+  await audit(req, 'VIDEO_UPDATE', 'video', data.id, { title: data.title, status: data.status });
+  res.json({ ok: true, item: toVideo(data) });
 }));
 
 app.post('/api/v1/admin/quizzes', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {

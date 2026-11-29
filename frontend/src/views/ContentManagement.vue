@@ -16,6 +16,7 @@ const loading = ref(false);
 const error = ref('');
 const notice = ref('');
 const videos = ref([]);
+const editingId = ref(null);
 const debate = reactive({ title: '', mediaType: 'VIDEO', youtubeUrl: '', contentText: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
 const FontSize = TextStyle.extend({
   name: 'fontSize',
@@ -76,11 +77,26 @@ async function saveDebate() {
       body.youtubeUrl = debate.youtubeUrl.trim();
       body.duration = Number(debate.duration);
     }
-    await api('/admin/videos', { method: 'POST', body });
+    const path = editingId.value ? `/admin/videos/${editingId.value}` : '/admin/videos';
+    await api(path, { method: editingId.value ? 'PATCH' : 'POST', body });
     Object.assign(debate, { title: '', mediaType: 'VIDEO', youtubeUrl: '', contentText: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
-    succeed('Debate salvo como rascunho. Publique após preparar o questionário aprovado.');
+    editingId.value = null;
+    succeed(editingId.value ? 'Debate atualizado com sucesso.' : 'Debate salvo como rascunho. Publique após preparar o questionário aprovado.');
     await loadAll();
   } catch (requestError) { fail(requestError.message); }
+}
+
+async function editDebate(video) {
+  debate.title = video.title || '';
+  debate.mediaType = video.mediaType || 'VIDEO';
+  debate.youtubeUrl = video.youtubeUrl || '';
+  debate.contentText = video.contentText || '';
+  debate.duration = video.duration || 1200;
+  debate.categories = (video.categories || []).join(', ');
+  debate.description = video.description || '';
+  debate.rightsBasis = video.rightsBasis || '';
+  editingId.value = video.id;
+  tab.value = 'debate';
 }
 
 async function changeStatus(path, title, status) {
@@ -161,7 +177,7 @@ onMounted(loadAll);
             <label class="field-label sm:col-span-2">Descrição<textarea v-model="debate.description" class="field" rows="3"></textarea></label>
             <label class="field-label sm:col-span-2">Base de direitos / autorização<input v-model="debate.rightsBasis" class="field" maxlength="1000" placeholder="Ex.: licença ou autorização do titular" required /></label>
           </div>
-          <div><button class="primary-button" type="submit">Salvar como rascunho</button></div>
+          <div><button class="secondary-button text-sm" v-if="editingId.value" @click="editingId = null">Cancelar edição</button><button class="primary-button" type="submit">{{ editingId.value ? 'Atualizar debate' : 'Salvar como rascunho' }}</button></div>
         </form>
 
         <section v-else class="mt-5 grid gap-7">
@@ -170,7 +186,7 @@ onMounted(loadAll);
             <div class="grid gap-3">
               <article v-for="video in videos" :key="video.id" class="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7f9f7] p-4">
                 <div><h3 class="font-semibold">{{ video.title }}</h3><p class="mt-1 text-xs text-[#64756c]">{{ video.categories?.join(', ') || 'Sem categoria' }} · {{ video.status }}</p></div>
-                <div class="flex gap-2"><button v-if="video.status !== 'PUBLISHED'" class="secondary-button text-xs" @click="changeStatus(`/admin/videos/${video.id}`, video.title, 'PUBLISHED')">Publicar</button><button v-if="video.status !== 'ARCHIVED'" class="secondary-button text-xs" @click="changeStatus(`/admin/videos/${video.id}`, video.title, 'ARCHIVED')">Arquivar</button></div>
+                <div class="flex gap-2"><button v-if="video.status !== 'PUBLISHED'" class="secondary-button text-xs" @click="changeStatus(`/admin/videos/${video.id}`, video.title, 'PUBLISHED')">Publicar</button><button v-if="video.status !== 'ARCHIVED'" class="secondary-button text-xs" @click="changeStatus(`/admin/videos/${video.id}`, video.title, 'ARCHIVED')">Arquivar</button><button class="secondary-button text-xs" @click="editDebate(video)">Editar</button></div>
               </article>
               <p v-if="!videos.length" class="text-sm text-[#64756c]">Nenhum debate cadastrado.</p>
             </div>
