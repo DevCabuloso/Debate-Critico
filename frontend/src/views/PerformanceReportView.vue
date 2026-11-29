@@ -28,6 +28,15 @@ function date(value) {
   return value ? new Date(value).toLocaleDateString('pt-BR') : '—';
 }
 
+function dimLabel(dim) {
+  const labels = {
+    CAPACIDADE_CRITICA: 'Capacidade crítica',
+    ANALISE_DISCURSO: 'Análise de discurso',
+    CONHECIMENTO_TECNICO: 'Conhecimento técnico',
+  };
+  return labels[dim] || dim;
+}
+
 async function loadReport() {
   loading.value = true;
   error.value = '';
@@ -90,6 +99,12 @@ onMounted(loadReport);
               <div class="rounded-xl bg-[#f7f9f7] p-4">
                 <p class="text-sm text-[#64756c]">Questionário final · {{ date(item.final.submittedAt) }}</p>
                 <strong class="mt-1 block text-3xl">{{ item.final.score }}%</strong>
+              </div>
+            </div>
+            <div v-if="item.byDimension && Object.keys(item.byDimension).length" class="mt-4 grid gap-2 sm:grid-cols-3">
+              <div v-for="(gain, dim) in item.byDimension" :key="dim" class="rounded-xl bg-[#f7f9f7] p-3 text-center">
+                <p class="text-xs text-[#64756c]">{{ dimLabel(dim) }}</p>
+                <strong class="mt-1 block text-xl" :class="gain >= 0 ? 'text-[#235d46]' : 'text-[#9c3d35]'">{{ gain > 0 ? '+' : '' }}{{ gain }} p.p.</strong>
               </div>
             </div>
           </article>

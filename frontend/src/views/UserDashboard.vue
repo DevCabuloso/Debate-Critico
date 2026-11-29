@@ -21,6 +21,7 @@ const playerError = ref('');
 
 const currentVideo = computed(() => videos.value.find((video) => video.id === cycle.value?.videoId));
 const isVideoStage = computed(() => ['INITIAL_VIDEO', 'FINAL_VIDEO'].includes(cycle.value?.state));
+const isReadingStage = computed(() => ['INITIAL_READING', 'FINAL_READING'].includes(cycle.value?.state));
 const videoStageKey = computed(() => isVideoStage.value && currentVideo.value?.youtubeId
   ? `${cycle.value.id}:${cycle.value.state}:${currentVideo.value.youtubeId}`
   : '');
@@ -203,6 +204,20 @@ async function initializePlayer(cycleId, youtubeId) {
   }
 }
 
+async function confirmReading() {
+  if (!cycle.value) return;
+  try {
+    const { cycle: updated } = await api(`/cycles/${cycle.value.id}/reading-events`, {
+      method: 'POST',
+      body: { percent: 100, completed: true },
+    });
+    cycle.value = updated;
+    notice.value = 'Leitura confirmada. A avaliação inicial foi liberada.';
+  } catch (requestError) {
+    message(requestError.message);
+  }
+}
+
 async function beginAttempt() {
   if (!cycle.value || startingAttempt.value || attempt.value) return;
   startingAttempt.value = true;
@@ -321,9 +336,14 @@ onUnmounted(destroyPlayer);
                   </div>
                 </div>
                 <div v-if="isVideoStage && currentVideo?.youtubeId" ref="playerContainer" class="aspect-video w-full overflow-hidden rounded-xl bg-black"></div>
+                <div v-if="isReadingStage && currentVideo?.contentText" class="rounded-xl bg-[#f7f9f7] p-5 text-sm leading-6 text-[#46564d] whitespace-pre-wrap">
+                  {{ currentVideo.contentText }}
+                </div>
                 <p v-if="playerError" class="notice error" role="alert">{{ playerError }}</p>
                 <p v-if="cycle.state === 'INITIAL_VIDEO'" class="text-sm text-[#64756c]">Assista ao debate se desejar. Clique em “Atualizar etapa” quando quiser iniciar o questionário inicial.</p>
                 <p v-if="cycle.state === 'FINAL_VIDEO'" class="text-sm text-[#64756c]">Reassista ao mesmo debate se desejar. Clique em “Atualizar etapa” quando quiser iniciar o questionário final.</p>
+                <p v-if="isReadingStage" class="text-sm text-[#64756c]">Leia o debate e clique em “Confirmo que li” para iniciar o questionário.</p>
+                <button v-if="isReadingStage" class="primary-button text-sm" @click="confirmReading">Confirmo que li o debate</button>
                 <p v-if="cycle.state === 'LEARNING'" class="text-sm text-[#64756c]">Conclua o minicurso uma única vez para liberar a segunda exibição deste debate e dos próximos ciclos.</p>
                 <p v-if="resultMessage" class="notice success">{{ resultMessage }}</p>
                 <form v-if="attempt" class="grid gap-4" @submit.prevent="submitAttempt">

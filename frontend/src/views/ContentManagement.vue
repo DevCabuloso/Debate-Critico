@@ -11,7 +11,7 @@ const loading = ref(false);
 const error = ref('');
 const notice = ref('');
 const videos = ref([]);
-const debate = reactive({ title: '', youtubeUrl: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
+const debate = reactive({ title: '', mediaType: 'VIDEO', youtubeUrl: '', contentText: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
 
 function fail(message) { error.value = message; notice.value = ''; }
 function succeed(message) { notice.value = message; error.value = ''; }

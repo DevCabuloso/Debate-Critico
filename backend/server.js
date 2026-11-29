@@ -493,7 +493,7 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
 
   const { data: video, error: videoError } = await supabase
     .from('videos')
-    .select('id')
+    .select('id, media_type')
     .eq('id', videoId)
     .eq('status', 'PUBLISHED')
     .is('deleted_at', null)
@@ -511,6 +511,9 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
     .maybeSingle();
   if (quizError) return handleDatabaseError(res, quizError);
   if (!quiz) return res.status(409).json({ code: 'QUIZ_NOT_AVAILABLE', message: 'Este debate ainda não possui questionário aprovado.' });
+
+  // Debates escritos (TEXT) começam em INITIAL_READING; vídeos em INITIAL_VIDEO
+  const initialState = video.media_type === 'TEXT' ? 'INITIAL_READING' : 'INITIAL_VIDEO';
 
   const { data: existing, error: existingError } = await supabase
     .from('user_cycles')
@@ -539,7 +542,7 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
       video_id: videoId,
       quiz_id: quiz.id,
       cycle_number: (previousCycle?.cycle_number || 0) + 1,
-      state: 'INITIAL_VIDEO',
+      state: initialState,
       status: 'ACTIVE',
     })
     .select('*')
@@ -1076,6 +1079,25 @@ app.get('/api/v1/reports/me', ensureAuth, asyncRoute(async (req, res) => {
     .order('started_at', { ascending: false });
   if (error) return handleDatabaseError(res, error);
 
+  // Buscar respostas por dimensao para cada tentativa
+  const attemptIds = data.filter((a) => a.status === 'SUBMITTED').map((a) => a.id);
+  const answersByAttempt = new Map();
+  if (attemptIds.length) {
+    const { data: answers, error: ansError } = await supabase
+      .from('user_answers')
+      .select('attempt_id, is_correct, questions!inner(dimension)')
+      .in('attempt_id', attemptIds);
+    if (ansError) return handleDatabaseError(res, ansError);
+    for (const a of answers || []) {
+      const dim = a.questions?.dimension || 'CAPACIDADE_CRITICA';
+      const entry = answersByAttempt.get(a.attempt_id) || {};
+      if (!entry[dim]) entry[dim] = { total: 0, correct: 0 };
+      entry[dim].total += 1;
+      if (a.is_correct) entry[dim].correct += 1;
+      answersByAttempt.set(a.attempt_id, entry);
+    }
+  }
+
   const attemptsByCycle = new Map();
   for (const attempt of data) {
     if (attempt.status !== 'SUBMITTED' || attempt.score == null) continue;
@@ -1086,9 +1108,15 @@ app.get('/api/v1/reports/me', ensureAuth, asyncRoute(async (req, res) => {
       videoId: cycle.video_id,
       videoTitle: cycle.videos?.title || 'Debate',
     };
+    const dims = answersByAttempt.get(attempt.id) || {};
+    const byDimension = {};
+    for (const [dim, v] of Object.entries(dims)) {
+      byDimension[dim] = v.total ? Math.round((v.correct / v.total) * 100) : 0;
+    }
     pair[attempt.attempt_type.toLowerCase()] = {
       score: Number(attempt.score),
       submittedAt: attempt.submitted_at,
+      byDimension,
     };
     attemptsByCycle.set(cycle.id, pair);
   }
@@ -1097,7 +1125,19 @@ app.get('/api/v1/reports/me', ensureAuth, asyncRoute(async (req, res) => {
     .map((pair) => ({
       ...pair,
       difference: pair.final.score - pair.initial.score,
-    }))
+      byDimension: computeDimensionGain(pair.initial, pair.final),
+    }));
+
+  function computeDimensionGain(initial, final) {
+    const dims = ['CAPACIDADE_CRITICA', 'ANALISE_DISCURSO', 'CONHECIMENTO_TECNICO'];
+    const result = {};
+    for (const dim of dims) {
+      const i = initial.byDimension?.[dim];
+      const f = final.byDimension?.[dim];
+      if (i != null && f != null) result[dim] = f - i;
+    }
+    return result;
+  }
     .sort((left, right) => new Date(right.final.submittedAt) - new Date(left.final.submittedAt));
 
   res.json({
