@@ -320,8 +320,8 @@ create table if not exists public.user_cycles (
   cycle_number integer not null check (cycle_number > 0),
   state text not null default 'NOT_STARTED'
     check (state in (
-      'NOT_STARTED', 'INITIAL_VIDEO', 'INITIAL_QUIZ', 'LEARNING',
-      'FINAL_VIDEO', 'FINAL_QUIZ', 'COMPLETED', 'ABANDONED', 'BLOCKED'
+      'NOT_STARTED', 'INITIAL_VIDEO', 'INITIAL_READING', 'INITIAL_QUIZ', 'LEARNING',
+      'FINAL_VIDEO', 'FINAL_READING', 'FINAL_QUIZ', 'COMPLETED', 'ABANDONED', 'BLOCKED'
     )),
   status text not null default 'ACTIVE' check (status in ('ACTIVE', 'COMPLETED', 'ABANDONED', 'BLOCKED')),
   state_updated_at timestamptz not null default now(),

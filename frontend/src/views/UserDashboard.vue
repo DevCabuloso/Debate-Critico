@@ -336,8 +336,8 @@ onUnmounted(destroyPlayer);
                   </div>
                 </div>
                 <div v-if="isVideoStage && currentVideo?.youtubeId" ref="playerContainer" class="aspect-video w-full overflow-hidden rounded-xl bg-black"></div>
-                <div v-if="isReadingStage && currentVideo?.contentText" class="rounded-xl bg-[#f7f9f7] p-5 text-sm leading-6 text-[#46564d] whitespace-pre-wrap">
-                  {{ currentVideo.contentText }}
+                <div v-if="isReadingStage && currentVideo?.contentText" class="rounded-xl bg-[#f7f9f7] p-5 text-sm leading-6 text-[#46564d] debate-content">
+                  <div v-html="currentVideo.contentText"></div>
                 </div>
                 <p v-if="playerError" class="notice error" role="alert">{{ playerError }}</p>
                 <p v-if="cycle.state === 'INITIAL_VIDEO'" class="text-sm text-[#64756c]">Assista ao debate se desejar. Clique em “Atualizar etapa” quando quiser iniciar o questionário inicial.</p>

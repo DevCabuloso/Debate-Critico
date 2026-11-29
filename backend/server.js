@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const { createClient } = require('@supabase/supabase-js');
@@ -45,7 +45,7 @@ function handleDatabaseError(res, error) {
   console.error('Supabase request failed:', error.message);
   return res.status(500).json({
     code: 'DATABASE_ERROR',
-    message: 'NÃ£o foi possÃ­vel concluir a operaÃ§Ã£o no banco de dados.',
+    message: 'Não foi possível concluir a operação no banco de dados.',
   });
 }
 
@@ -75,12 +75,12 @@ function ensureAuth(req, res, next) {
     const authorization = req.headers.authorization || '';
     const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
     if (!accessToken) {
-      return res.status(401).json({ code: 'UNAUTHORIZED', message: 'Envie um access token Bearer vÃ¡lido.' });
+      return res.status(401).json({ code: 'UNAUTHORIZED', message: 'Envie um access token Bearer válido.' });
     }
 
     const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
     if (authError || !authData.user) {
-      return res.status(401).json({ code: 'INVALID_TOKEN', message: 'SessÃ£o invÃ¡lida ou expirada.' });
+      return res.status(401).json({ code: 'INVALID_TOKEN', message: 'Sessão inválida ou expirada.' });
     }
 
     const { data: profile, error: profileError } = await supabase
@@ -93,7 +93,7 @@ function ensureAuth(req, res, next) {
       return handleDatabaseError(res, profileError);
     }
     if (!profile || profile.status !== 'ACTIVE') {
-      return res.status(403).json({ code: 'PROFILE_INACTIVE', message: 'Perfil nÃ£o encontrado ou inativo.' });
+      return res.status(403).json({ code: 'PROFILE_INACTIVE', message: 'Perfil não encontrado ou inativo.' });
     }
 
     req.user = profile;
@@ -127,14 +127,14 @@ function shuffle(items) {
 
 function normalizeManualQuizQuestions(input) {
   if (!Array.isArray(input) || input.length < 1 || input.length > 50) {
-    return { error: 'Inclua entre 1 e 50 questÃµes.' };
+    return { error: 'Inclua entre 1 e 50 questões.' };
   }
 
   const questions = [];
   for (const [index, question] of input.entries()) {
     const number = index + 1;
     if (!question || typeof question !== 'object' || Array.isArray(question)) {
-      return { error: `A questÃ£o ${number} Ã© invÃ¡lida.` };
+      return { error: `A questão ${number} é inválida.` };
     }
 
     const statement = typeof question.statement === 'string' ? question.statement.trim() : '';
@@ -144,28 +144,28 @@ function normalizeManualQuizQuestions(input) {
     const evidenceExcerpt = typeof question.evidenceExcerpt === 'string' ? question.evidenceExcerpt.trim() : '';
     if (!statement || statement.length > 1000 || !explanation || explanation.length > 2000
       || !category || category.length > 100 || !evidenceExcerpt || evidenceExcerpt.length > 2000) {
-      return { error: `Preencha enunciado, explicaÃ§Ã£o, categoria e evidÃªncia da questÃ£o ${number} dentro dos limites indicados.` };
+      return { error: `Preencha enunciado, explicação, categoria e evidência da questão ${number} dentro dos limites indicados.` };
     }
     if (!['EASY', 'MEDIUM', 'HARD'].includes(difficulty)) {
-      return { error: `Selecione a dificuldade da questÃ£o ${number}.` };
+      return { error: `Selecione a dificuldade da questão ${number}.` };
     }
 
     if (!Array.isArray(question.options) || question.options.length < 2 || question.options.length > 6) {
-      return { error: `A questÃ£o ${number} deve ter entre 2 e 6 alternativas.` };
+      return { error: `A questão ${number} deve ter entre 2 e 6 alternativas.` };
     }
     const options = question.options.map((option) => (typeof option === 'string' ? option.trim() : ''));
     if (options.some((option) => !option || option.length > 500)
       || new Set(options.map((option) => option.toLocaleLowerCase('pt-BR'))).size !== options.length) {
-      return { error: `Preencha alternativas distintas e com atÃ© 500 caracteres na questÃ£o ${number}.` };
+      return { error: `Preencha alternativas distintas e com até 500 caracteres na questão ${number}.` };
     }
     if (!Number.isInteger(question.correctOption) || question.correctOption < 0 || question.correctOption >= options.length) {
-      return { error: `Marque a alternativa correta da questÃ£o ${number}.` };
+      return { error: `Marque a alternativa correta da questão ${number}.` };
     }
 
     let timestampSeconds = null;
     if (question.timestampSeconds !== undefined && question.timestampSeconds !== null && question.timestampSeconds !== '') {
       if (!Number.isInteger(question.timestampSeconds) || question.timestampSeconds < 0 || question.timestampSeconds > 2147483647) {
-        return { error: `O timestamp da questÃ£o ${number} deve ser um nÃºmero inteiro positivo.` };
+        return { error: `O timestamp da questão ${number} deve ser um número inteiro positivo.` };
       }
       timestampSeconds = question.timestampSeconds;
     }
@@ -334,7 +334,7 @@ app.get('/api/v1/videos/:id', asyncRoute(async (req, res) => {
     .maybeSingle();
 
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate nÃ£o encontrado.' });
+  if (!data) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
   res.json({ item: toVideo(data) });
 }));
 
@@ -348,12 +348,12 @@ app.post('/api/v1/minicourse/lessons/:lessonId/complete', ensureAuth, asyncRoute
   const { progress: currentProgress, error: progressError } = await loadMinicourseProgress(req.user.id);
   if (progressError) return handleDatabaseError(res, progressError);
   if (!currentProgress.available && !currentProgress.courseCompleted) {
-    return res.status(409).json({ code: 'MINICOURSE_LOCKED', message: 'Conclua um questionÃ¡rio inicial antes de comeÃ§ar o minicurso.' });
+    return res.status(409).json({ code: 'MINICOURSE_LOCKED', message: 'Conclua um questionário inicial antes de começar o minicurso.' });
   }
 
   const moduleIndex = minicourseModules.findIndex((module) => module.lessonIds.includes(req.params.lessonId));
   if (moduleIndex < 0) {
-    return res.status(404).json({ code: 'LESSON_NOT_FOUND', message: 'Aula do minicurso nÃ£o encontrada.' });
+    return res.status(404).json({ code: 'LESSON_NOT_FOUND', message: 'Aula do minicurso não encontrada.' });
   }
 
   const module = minicourseModules[moduleIndex];
@@ -375,7 +375,7 @@ app.post('/api/v1/minicourse/lessons/:lessonId/complete', ensureAuth, asyncRoute
       .maybeSingle();
     if (error) return handleDatabaseError(res, error);
     if (!previousLesson) {
-      return res.status(409).json({ code: 'LESSON_ORDER_INVALID', message: 'Conclua as aulas anteriores antes de avanÃ§ar.' });
+      return res.status(409).json({ code: 'LESSON_ORDER_INVALID', message: 'Conclua as aulas anteriores antes de avançar.' });
     }
   }
 
@@ -388,7 +388,7 @@ app.post('/api/v1/minicourse/lessons/:lessonId/complete', ensureAuth, asyncRoute
       .maybeSingle();
     if (error) return handleDatabaseError(res, error);
     if (!previousModule?.passed_at) {
-      return res.status(409).json({ code: 'MODULE_ORDER_INVALID', message: 'Aprove o mÃ³dulo anterior antes de avanÃ§ar.' });
+      return res.status(409).json({ code: 'MODULE_ORDER_INVALID', message: 'Aprove o módulo anterior antes de avançar.' });
     }
   }
 
@@ -408,12 +408,12 @@ app.post('/api/v1/minicourse/modules/:moduleId/attempts', ensureAuth, asyncRoute
   const { progress: currentProgress, error: progressError } = await loadMinicourseProgress(req.user.id);
   if (progressError) return handleDatabaseError(res, progressError);
   if (!currentProgress.available) {
-    return res.status(409).json({ code: 'MINICOURSE_LOCKED', message: 'Conclua um questionÃ¡rio inicial antes de comeÃ§ar o minicurso.' });
+    return res.status(409).json({ code: 'MINICOURSE_LOCKED', message: 'Conclua um questionário inicial antes de começar o minicurso.' });
   }
 
   const moduleIndex = minicourseModules.findIndex((item) => item.id === req.params.moduleId);
   if (moduleIndex < 0) {
-    return res.status(404).json({ code: 'MODULE_NOT_FOUND', message: 'MÃ³dulo do minicurso nÃ£o encontrado.' });
+    return res.status(404).json({ code: 'MODULE_NOT_FOUND', message: 'Módulo do minicurso não encontrado.' });
   }
 
   if (moduleIndex > 0) {
@@ -425,7 +425,7 @@ app.post('/api/v1/minicourse/modules/:moduleId/attempts', ensureAuth, asyncRoute
       .maybeSingle();
     if (error) return handleDatabaseError(res, error);
     if (!previousModule?.passed_at) {
-      return res.status(409).json({ code: 'MODULE_ORDER_INVALID', message: 'Aprove o mÃ³dulo anterior antes de avanÃ§ar.' });
+      return res.status(409).json({ code: 'MODULE_ORDER_INVALID', message: 'Aprove o módulo anterior antes de avançar.' });
     }
   }
 
@@ -433,7 +433,7 @@ app.post('/api/v1/minicourse/modules/:moduleId/attempts', ensureAuth, asyncRoute
   const answers = req.body?.answers;
   if (!Array.isArray(answers) || answers.length !== module.correctOptions.length
     || answers.some((answer) => !Number.isInteger(answer) || answer < 0 || answer > 2)) {
-    return res.status(400).json({ code: 'INVALID_ANSWERS', message: 'Responda cada questÃ£o do mÃ³dulo usando uma alternativa vÃ¡lida.' });
+    return res.status(400).json({ code: 'INVALID_ANSWERS', message: 'Responda cada questão do módulo usando uma alternativa válida.' });
   }
 
   const { data: completedLessons, error: lessonsError } = await supabase
@@ -499,7 +499,7 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
     .is('deleted_at', null)
     .maybeSingle();
   if (videoError) return handleDatabaseError(res, videoError);
-  if (!video) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate nÃ£o encontrado.' });
+  if (!video) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
 
   const { data: quiz, error: quizError } = await supabase
     .from('quizzes')
@@ -510,9 +510,9 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
     .limit(1)
     .maybeSingle();
   if (quizError) return handleDatabaseError(res, quizError);
-  if (!quiz) return res.status(409).json({ code: 'QUIZ_NOT_AVAILABLE', message: 'Este debate ainda nÃ£o possui questionÃ¡rio aprovado.' });
+  if (!quiz) return res.status(409).json({ code: 'QUIZ_NOT_AVAILABLE', message: 'Este debate ainda n�o possui question�rio aprovado.' });
 
-  // Debates escritos (TEXT) comeÃ§am em INITIAL_READING; vÃ­deos em INITIAL_VIDEO
+  // Debates escritos (TEXT) começam em INITIAL_READING; vídeos em INITIAL_VIDEO
   const initialState = video.media_type === 'TEXT' ? 'INITIAL_READING' : 'INITIAL_VIDEO';
 
   const { data: existing, error: existingError } = await supabase
@@ -550,7 +550,7 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
 
   if (insertError) {
     if (insertError.code === '23505') {
-      return res.status(409).json({ code: 'ACTIVE_CYCLE_EXISTS', message: 'JÃ¡ existe um ciclo ativo para este debate.' });
+      return res.status(409).json({ code: 'ACTIVE_CYCLE_EXISTS', message: 'Já existe um ciclo ativo para este debate.' });
     }
     return handleDatabaseError(res, insertError);
   }
@@ -561,14 +561,14 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
 app.get('/api/v1/cycles/:id', ensureAuth, asyncRoute(async (req, res) => {
   const { data, error } = await getCycle(req.params.id, req.user.id);
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo nÃ£o encontrado.' });
+  if (!data) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
   res.json({ item: toCycle(data) });
 }));
 
 app.post('/api/v1/cycles/:id/refresh-stage', ensureAuth, asyncRoute(async (req, res) => {
   const { data: cycle, error } = await getCycle(req.params.id, req.user.id);
   if (error) return handleDatabaseError(res, error);
-  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo nÃ£o encontrado.' });
+  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
 
   const nextState = cycle.state === 'INITIAL_VIDEO'
     ? 'INITIAL_QUIZ'
@@ -597,15 +597,15 @@ app.post('/api/v1/cycles/:id/refresh-stage', ensureAuth, asyncRoute(async (req, 
 app.post('/api/v1/cycles/:id/video-events', ensureAuth, asyncRoute(async (req, res) => {
   const { data: cycle, error: cycleError } = await getCycle(req.params.id, req.user.id);
   if (cycleError) return handleDatabaseError(res, cycleError);
-  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo nÃ£o encontrado.' });
+  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
 
   if (!['INITIAL_VIDEO', 'FINAL_VIDEO'].includes(cycle.state)) {
-    return res.status(409).json({ code: 'VIDEO_NOT_REQUIRED', message: 'A reproduÃ§Ã£o nÃ£o estÃ¡ liberada nesta etapa do ciclo.' });
+    return res.status(409).json({ code: 'VIDEO_NOT_REQUIRED', message: 'A reprodução não está liberada nesta etapa do ciclo.' });
   }
 
   const events = req.body?.events;
   if (!Array.isArray(events) || events.length < 1 || events.length > 100) {
-    return res.status(400).json({ code: 'INVALID_EVENTS', message: 'Envie de 1 a 100 eventos de vÃ­deo.' });
+    return res.status(400).json({ code: 'INVALID_EVENTS', message: 'Envie de 1 a 100 eventos de vídeo.' });
   }
 
   const stage = cycle.state === 'FINAL_VIDEO' ? 'FINAL' : 'INITIAL';
@@ -619,7 +619,7 @@ app.post('/api/v1/cycles/:id/video-events', ensureAuth, asyncRoute(async (req, r
       || !Number.isFinite(position) || position < 0
       || position > 24 * 60 * 60
       || !Number.isFinite(playbackRate) || playbackRate <= 0 || playbackRate > 2) {
-      return res.status(400).json({ code: 'INVALID_EVENT', message: 'Um ou mais eventos de vÃ­deo sÃ£o invÃ¡lidos.' });
+      return res.status(400).json({ code: 'INVALID_EVENT', message: 'Um ou mais eventos de vídeo são inválidos.' });
     }
     rows.push({
       cycle_id: cycle.id,
@@ -694,7 +694,7 @@ app.post('/api/v1/cycles/:id/video-events', ensureAuth, asyncRoute(async (req, r
 app.get('/api/v1/cycles/:id/video-progress', ensureAuth, asyncRoute(async (req, res) => {
   const { data: cycle, error: cycleError } = await getCycle(req.params.id, req.user.id);
   if (cycleError) return handleDatabaseError(res, cycleError);
-  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo nÃ£o encontrado.' });
+  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
 
   const { data, error } = await supabase
     .from('video_progress')
@@ -708,15 +708,15 @@ app.get('/api/v1/cycles/:id/video-progress', ensureAuth, asyncRoute(async (req, 
 app.post('/api/v1/cycles/:id/reading-events', ensureAuth, asyncRoute(async (req, res) => {
   const { data: cycle, error: cycleError } = await getCycle(req.params.id, req.user.id);
   if (cycleError) return handleDatabaseError(res, cycleError);
-  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo nÃ£o encontrado.' });
-  if (!['INITIAL_VIDEO', 'FINAL_VIDEO'].includes(cycle.state)) {
-    return res.status(409).json({ code: 'CYCLE_STATE_INVALID', message: 'A leitura nÃ£o estÃ¡ disponÃ­vel nesta etapa.' });
+  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
+  if (!['INITIAL_VIDEO', 'FINAL_VIDEO', 'INITIAL_READING', 'FINAL_READING'].includes(cycle.state)) {
+    return res.status(409).json({ code: 'CYCLE_STATE_INVALID', message: 'A leitura não está disponível nesta etapa.' });
   }
 
   const percent = Number(req.body?.percent);
   const completed = Boolean(req.body?.completed);
   if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-    return res.status(400).json({ code: 'INVALID_PERCENT', message: 'Percentual de leitura invÃ¡lido.' });
+    return res.status(400).json({ code: 'INVALID_PERCENT', message: 'Percentual de leitura inválido.' });
   }
 
   const { error: progressError } = await supabase
@@ -731,9 +731,9 @@ app.post('/api/v1/cycles/:id/reading-events', ensureAuth, asyncRoute(async (req,
   if (progressError) return handleDatabaseError(res, progressError);
 
   let updatedCycle = cycle;
-  // SÃ³ avanÃ§a a etapa quando o usuÃ¡rio confirmar 100% da leitura
+  // Só avança a etapa quando o usuário confirmar 100% da leitura
   if (completed && Math.round(percent) >= 100) {
-    const nextState = cycle.state === 'INITIAL_VIDEO' ? 'INITIAL_QUIZ' : cycle.state === 'FINAL_VIDEO' ? 'FINAL_QUIZ' : cycle.state;
+    const nextState = cycle.state === 'INITIAL_VIDEO' || cycle.state === 'INITIAL_READING' ? 'INITIAL_QUIZ' : cycle.state === 'FINAL_VIDEO' || cycle.state === 'FINAL_READING' ? 'FINAL_QUIZ' : cycle.state;
     if (nextState !== cycle.state) {
       const { data, error } = await supabase
         .from('user_cycles')
@@ -754,7 +754,7 @@ app.post('/api/v1/cycles/:id/reading-events', ensureAuth, asyncRoute(async (req,
 app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) => {
   const { data: cycle, error: cycleError } = await getCycle(req.params.id, req.user.id);
   if (cycleError) return handleDatabaseError(res, cycleError);
-  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo nÃ£o encontrado.' });
+  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
 
   const attemptType = String(req.body?.attemptType || 'initial').toUpperCase();
   if (!['INITIAL', 'FINAL'].includes(attemptType)) {
@@ -763,7 +763,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
 
   const requiredState = attemptType === 'INITIAL' ? 'INITIAL_QUIZ' : 'FINAL_QUIZ';
   if (cycle.state !== requiredState) {
-    return res.status(409).json({ code: 'CYCLE_STATE_INVALID', message: 'A avaliaÃ§Ã£o nÃ£o estÃ¡ liberada nesta etapa do ciclo.' });
+    return res.status(409).json({ code: 'CYCLE_STATE_INVALID', message: 'A avaliação não está liberada nesta etapa do ciclo.' });
   }
 
   const { data: existing, error: existingError } = await supabase
@@ -779,7 +779,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
   let createdAttempt = false;
   if (attempt) {
     if (attempt.status !== 'IN_PROGRESS') {
-      return res.status(409).json({ code: 'ATTEMPT_ALREADY_SUBMITTED', message: 'Esta tentativa jÃ¡ foi enviada.' });
+      return res.status(409).json({ code: 'ATTEMPT_ALREADY_SUBMITTED', message: 'Esta tentativa já foi enviada.' });
     }
     const { data, error } = await supabase
       .from('attempt_question_order')
@@ -789,7 +789,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
     if (error) return handleDatabaseError(res, error);
     orderRows = data;
     if (!orderRows.length) {
-      return res.status(409).json({ code: 'ATTEMPT_INITIALIZING', message: 'A avaliaÃ§Ã£o estÃ¡ sendo preparada. Tente novamente em instantes.' });
+      return res.status(409).json({ code: 'ATTEMPT_INITIALIZING', message: 'A avaliação está sendo preparada. Tente novamente em instantes.' });
     }
   } else {
     const idempotencyKey = req.body?.idempotencyKey || `${cycle.id}:${attemptType}`;
@@ -813,7 +813,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
       if (recoveryError) return handleDatabaseError(res, recoveryError);
       if (!concurrentAttempt) return handleDatabaseError(res, error);
       if (concurrentAttempt.status !== 'IN_PROGRESS') {
-        return res.status(409).json({ code: 'ATTEMPT_ALREADY_SUBMITTED', message: 'Esta tentativa jÃ¡ foi enviada.' });
+        return res.status(409).json({ code: 'ATTEMPT_ALREADY_SUBMITTED', message: 'Esta tentativa já foi enviada.' });
       }
 
       attempt = concurrentAttempt;
@@ -825,7 +825,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
       if (concurrentOrderError) return handleDatabaseError(res, concurrentOrderError);
       orderRows = concurrentOrder;
       if (!orderRows.length) {
-        return res.status(409).json({ code: 'ATTEMPT_INITIALIZING', message: 'A avaliaÃ§Ã£o estÃ¡ sendo preparada. Tente novamente em instantes.' });
+        return res.status(409).json({ code: 'ATTEMPT_INITIALIZING', message: 'A avaliação está sendo preparada. Tente novamente em instantes.' });
       }
     } else {
       if (error) return handleDatabaseError(res, error);
@@ -838,7 +838,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
         .eq('quiz_id', cycle.quiz_id);
       if (questionsError) return handleDatabaseError(res, questionsError);
       if (!questions.length) {
-        return res.status(409).json({ code: 'QUIZ_EMPTY', message: 'O questionÃ¡rio aprovado nÃ£o possui questÃµes.' });
+        return res.status(409).json({ code: 'QUIZ_EMPTY', message: 'O questionário aprovado não possui questões.' });
       }
 
       orderRows = shuffle(questions).map((question, index) => ({
@@ -894,7 +894,7 @@ app.post('/api/v1/attempts/:id/submit', ensureAuth, asyncRoute(async (req, res) 
     .eq('user_cycles.user_id', req.user.id)
     .maybeSingle();
   if (attemptError) return handleDatabaseError(res, attemptError);
-  if (!attempt) return res.status(404).json({ code: 'ATTEMPT_NOT_FOUND', message: 'Tentativa nÃ£o encontrada.' });
+  if (!attempt) return res.status(404).json({ code: 'ATTEMPT_NOT_FOUND', message: 'Tentativa não encontrada.' });
 
   if (attempt.status === 'SUBMITTED') {
     const { data: answers, error: answersError } = await supabase
@@ -913,12 +913,12 @@ app.post('/api/v1/attempts/:id/submit', ensureAuth, asyncRoute(async (req, res) 
     });
   }
   if (attempt.status !== 'IN_PROGRESS') {
-    return res.status(409).json({ code: 'ATTEMPT_NOT_ACTIVE', message: 'Esta tentativa nÃ£o estÃ¡ ativa.' });
+    return res.status(409).json({ code: 'ATTEMPT_NOT_ACTIVE', message: 'Esta tentativa não está ativa.' });
   }
 
   const answers = req.body?.answers;
   if (!Array.isArray(answers) || answers.length === 0) {
-    return res.status(400).json({ code: 'INVALID_ANSWERS', message: 'Envie as respostas da avaliaÃ§Ã£o.' });
+    return res.status(400).json({ code: 'INVALID_ANSWERS', message: 'Envie as respostas da avaliação.' });
   }
 
   const { data: questionOrder, error: orderError } = await supabase
@@ -930,7 +930,7 @@ app.post('/api/v1/attempts/:id/submit', ensureAuth, asyncRoute(async (req, res) 
   const submittedIds = new Set(answers.map((answer) => answer.questionId));
   if (answers.length !== orderIds.size || submittedIds.size !== answers.length
     || answers.some((answer) => !orderIds.has(answer.questionId) || !answer.selectedOptionId)) {
-    return res.status(400).json({ code: 'INVALID_ANSWERS', message: 'Responda cada questÃ£o uma Ãºnica vez usando uma alternativa vÃ¡lida.' });
+    return res.status(400).json({ code: 'INVALID_ANSWERS', message: 'Responda cada questão uma única vez usando uma alternativa válida.' });
   }
 
   const answerRows = [];
@@ -943,7 +943,7 @@ app.post('/api/v1/attempts/:id/submit', ensureAuth, asyncRoute(async (req, res) 
       .maybeSingle();
     if (optionError) return handleDatabaseError(res, optionError);
     if (!selectedOption) {
-      return res.status(400).json({ code: 'INVALID_OPTION', message: 'Uma alternativa nÃ£o pertence Ã  questÃ£o informada.' });
+      return res.status(400).json({ code: 'INVALID_OPTION', message: 'Uma alternativa não pertence à questão informada.' });
     }
 
     const { data: key, error: keyError } = await supabase
@@ -952,7 +952,7 @@ app.post('/api/v1/attempts/:id/submit', ensureAuth, asyncRoute(async (req, res) 
       .eq('question_id', answer.questionId)
       .maybeSingle();
     if (keyError) return handleDatabaseError(res, keyError);
-    if (!key) return res.status(409).json({ code: 'ANSWER_KEY_MISSING', message: 'O gabarito de uma questÃ£o estÃ¡ indisponÃ­vel.' });
+    if (!key) return res.status(409).json({ code: 'ANSWER_KEY_MISSING', message: 'O gabarito de uma questão está indisponível.' });
     answerRows.push({
       attempt_id: attempt.id,
       quiz_id: attempt.quiz_id,
@@ -1184,7 +1184,7 @@ app.post('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req,
   if (!title || !rightsBasis) {
     return res.status(400).json({
       code: 'INVALID_INPUT',
-      message: 'Informe tÃ­tulo e declaraÃ§Ã£o da base de direitos do conteÃºdo.',
+      message: 'Informe título e declaração da base de direitos do conteúdo.',
     });
   }
 
@@ -1198,7 +1198,7 @@ app.post('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req,
   } else if (!youtubeUrl || !Number.isInteger(Number(duration)) || Number(duration) <= 0) {
     return res.status(400).json({
       code: 'INVALID_INPUT',
-      message: 'Informe URL, duraÃ§Ã£o positiva e declaraÃ§Ã£o da base de direitos do conteÃºdo.',
+      message: 'Informe URL, duração positiva e declaração da base de direitos do conteúdo.',
     });
   }
 
@@ -1210,10 +1210,10 @@ app.post('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req,
       if (url.hostname === 'youtu.be') youtubeId = url.pathname.slice(1);
       else if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname)) youtubeId = url.searchParams.get('v');
     } catch {
-      return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'Informe uma URL vÃ¡lida do YouTube.' });
+      return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'Informe uma URL válida do YouTube.' });
     }
     if (!youtubeId || !/^[A-Za-z0-9_-]{11}$/.test(youtubeId)) {
-      return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'A URL nÃ£o contÃ©m um ID vÃ¡lido de vÃ­deo do YouTube.' });
+      return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'A URL não contém um ID válido de vídeo do YouTube.' });
     }
     youtubeUrlValue = youtubeUrl;
     const { data: existingVideo, error: existingVideoError } = await supabase
@@ -1225,13 +1225,13 @@ app.post('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req,
     if (existingVideo) {
       return res.status(409).json({
         code: 'VIDEO_ALREADY_EXISTS',
-        message: `Este vÃ­deo jÃ¡ estÃ¡ cadastrado como â€œ${existingVideo.title}â€ (${existingVideo.status.toLowerCase()}).`,
+        message: `Este vídeo já está cadastrado como �S${existingVideo.title}⬝ (${existingVideo.status.toLowerCase()}).`,
       });
     }
   }
 
   if (!Array.isArray(categories) || categories.some((category) => typeof category !== 'string' || !category.trim())) {
-    return res.status(400).json({ code: 'INVALID_CATEGORIES', message: 'Categorias invÃ¡lidas.' });
+    return res.status(400).json({ code: 'INVALID_CATEGORIES', message: 'Categorias inválidas.' });
   }
 
   const normalizedDifficulty = Number.isInteger(Number(difficultyLevel)) && Number(difficultyLevel) >= 1 && Number(difficultyLevel) <= 5
@@ -1260,7 +1260,7 @@ app.post('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req,
   if (error?.code === '23505') {
     return res.status(409).json({
       code: 'VIDEO_ALREADY_EXISTS',
-      message: 'Este vÃ­deo jÃ¡ foi cadastrado. Verifique a lista de debates antes de tentar novamente.',
+      message: 'Este vídeo já foi cadastrado. Verifique a lista de debates antes de tentar novamente.',
     });
   }
   if (error) return handleDatabaseError(res, error);
@@ -1284,9 +1284,9 @@ app.post('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req,
 // ---------------------------------------------------------------------------
 // Rotas administrativas (todas exigem ensureAuth + ensureAdmin)
 // ---------------------------------------------------------------------------
-const MIN_AGGREGATE_SAMPLE = 5; // n mÃ­nimo para exibir mÃ©dias agregadas (especificaÃ§Ã£o 5.5)
+const MIN_AGGREGATE_SAMPLE = 5; // n mínimo para exibir médias agregadas (especificação 5.5)
 
-// Registro de auditoria; falha de gravaÃ§Ã£o Ã© logada, mas nÃ£o derruba a aÃ§Ã£o.
+// Registro de auditoria; falha de gravação é logada, mas não derruba a ação.
 async function audit(req, action, entityType, entityId, metadata = {}) {
   const { error } = await supabase.from('audit_logs').insert({
     actor_id: req.user.id, action, entity_type: entityType, entity_id: entityId, metadata,
@@ -1309,7 +1309,7 @@ app.get('/api/v1/admin/reports/overview', ensureAuth, ensureAdmin, asyncRoute(as
   const errors = [users, videos, approved, pending, cycles, attempts, jobs].map((result) => result.error).filter(Boolean);
   if (errors.length) return handleDatabaseError(res, errors[0]);
 
-  // Pares inicial/final por ciclo (somente ciclos com as duas avaliaÃ§Ãµes enviadas).
+  // Pares inicial/final por ciclo (somente ciclos com as duas avaliações enviadas).
   const byCycle = new Map();
   for (const attempt of attempts.data) {
     const entry = byCycle.get(attempt.cycle_id) || {};
@@ -1353,7 +1353,7 @@ app.get('/api/v1/admin/reports/overview', ensureAuth, ensureAdmin, asyncRoute(as
 app.patch('/api/v1/admin/videos/:id', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
   const { status } = req.body || {};
   if (!['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(status)) {
-    return res.status(400).json({ code: 'INVALID_STATUS', message: 'Status invÃ¡lido.' });
+    return res.status(400).json({ code: 'INVALID_STATUS', message: 'Status inválido.' });
   }
   const { data, error } = await supabase
     .from('videos')
@@ -1363,7 +1363,7 @@ app.patch('/api/v1/admin/videos/:id', ensureAuth, ensureAdmin, asyncRoute(async 
     .select('id, title, status')
     .maybeSingle();
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate nÃ£o encontrado.' });
+  if (!data) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
   await audit(req, 'VIDEO_STATUS_CHANGE', 'video', data.id, { title: data.title, status });
   res.json({ ok: true, item: data });
 }));
@@ -1371,7 +1371,7 @@ app.patch('/api/v1/admin/videos/:id', ensureAuth, ensureAdmin, asyncRoute(async 
 app.post('/api/v1/admin/quizzes', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
   const videoId = typeof req.body?.videoId === 'string' ? req.body.videoId : '';
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(videoId)) {
-    return res.status(400).json({ code: 'INVALID_VIDEO', message: 'Selecione um debate vÃ¡lido.' });
+    return res.status(400).json({ code: 'INVALID_VIDEO', message: 'Selecione um debate válido.' });
   }
 
   const { questions, error: validationError } = normalizeManualQuizQuestions(req.body?.questions);
@@ -1386,7 +1386,7 @@ app.post('/api/v1/admin/quizzes', ensureAuth, ensureAdmin, asyncRoute(async (req
     .is('deleted_at', null)
     .maybeSingle();
   if (videoError) return handleDatabaseError(res, videoError);
-  if (!video) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate nÃ£o encontrado.' });
+  if (!video) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
 
   const { data, error } = await supabase.rpc('create_manual_quiz', {
     p_video_id: videoId,
@@ -1402,16 +1402,16 @@ app.post('/api/v1/admin/quizzes', ensureAuth, ensureAdmin, asyncRoute(async (req
     })),
   });
   if (error?.code === 'P0002') {
-    return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate nÃ£o encontrado.' });
+    return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
   }
   if (error?.code === '22023') {
-    return res.status(400).json({ code: 'INVALID_QUIZ', message: 'Revise os campos e alternativas das questÃµes.' });
+    return res.status(400).json({ code: 'INVALID_QUIZ', message: 'Revise os campos e alternativas das questões.' });
   }
   if (error) return handleDatabaseError(res, error);
 
   const quiz = Array.isArray(data) ? data[0] : data;
   if (!quiz) {
-    return res.status(500).json({ code: 'QUIZ_CREATE_FAILED', message: 'NÃ£o foi possÃ­vel salvar o questionÃ¡rio.' });
+    return res.status(500).json({ code: 'QUIZ_CREATE_FAILED', message: 'Não foi possível salvar o questionário.' });
   }
 
   await audit(req, 'QUIZ_CREATE', 'quiz', quiz.quiz_id, { videoId, version: quiz.version, questionCount: questions.length });
@@ -1429,7 +1429,7 @@ app.post('/api/v1/admin/quizzes', ensureAuth, ensureAdmin, asyncRoute(async (req
 app.get('/api/v1/admin/quizzes', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
   const status = String(req.query.status || '');
   if (status && !['DRAFT', 'PENDING_REVIEW', 'APPROVED', 'REJECTED', 'ARCHIVED'].includes(status)) {
-    return res.status(400).json({ code: 'INVALID_STATUS', message: 'Filtro de status invÃ¡lido.' });
+    return res.status(400).json({ code: 'INVALID_STATUS', message: 'Filtro de status inválido.' });
   }
   let query = supabase
     .from('quizzes')
@@ -1451,7 +1451,7 @@ app.get('/api/v1/admin/quizzes', ensureAuth, ensureAdmin, asyncRoute(async (req,
   });
 }));
 
-// Gabarito e explicaÃ§Ãµes sÃ³ saem aqui, para revisÃ£o humana (rota restrita a ADMIN).
+// Gabarito e explicações só saem aqui, para revisão humana (rota restrita a ADMIN).
 app.get('/api/v1/admin/quizzes/:id', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
   const { data, error } = await supabase
     .from('quizzes')
@@ -1459,7 +1459,7 @@ app.get('/api/v1/admin/quizzes/:id', ensureAuth, ensureAdmin, asyncRoute(async (
     .eq('id', req.params.id)
     .maybeSingle();
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(404).json({ code: 'QUIZ_NOT_FOUND', message: 'QuestionÃ¡rio nÃ£o encontrado.' });
+  if (!data) return res.status(404).json({ code: 'QUIZ_NOT_FOUND', message: 'Questionário não encontrado.' });
   const questions = [...data.questions]
     .sort((left, right) => new Date(left.created_at) - new Date(right.created_at))
     .map((question) => {
@@ -1489,7 +1489,7 @@ app.post('/api/v1/admin/quizzes/:id/approve', ensureAuth, ensureAdmin, asyncRout
     .select('id, video_id, version, status, approved_by, approved_at')
     .maybeSingle();
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(404).json({ code: 'QUIZ_NOT_FOUND', message: 'QuestionÃ¡rio pendente nÃ£o encontrado.' });
+  if (!data) return res.status(404).json({ code: 'QUIZ_NOT_FOUND', message: 'Questionário pendente não encontrado.' });
   await supabase.from('quiz_review_events').insert({ quiz_id: data.id, admin_id: req.user.id, action: 'APPROVE' });
   await audit(req, 'QUIZ_APPROVE', 'quiz', data.id, { version: data.version, videoId: data.video_id });
   res.json({ ok: true, item: data });
@@ -1498,7 +1498,7 @@ app.post('/api/v1/admin/quizzes/:id/approve', ensureAuth, ensureAdmin, asyncRout
 app.post('/api/v1/admin/quizzes/:id/reject', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
   if (!reason || reason.length > 500) {
-    return res.status(400).json({ code: 'REASON_REQUIRED', message: 'Informe o motivo da reprovaÃ§Ã£o (atÃ© 500 caracteres).' });
+    return res.status(400).json({ code: 'REASON_REQUIRED', message: 'Informe o motivo da reprovação (até 500 caracteres).' });
   }
   const { data, error } = await supabase
     .from('quizzes')
@@ -1508,7 +1508,7 @@ app.post('/api/v1/admin/quizzes/:id/reject', ensureAuth, ensureAdmin, asyncRoute
     .select('id, video_id, version, status')
     .maybeSingle();
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(404).json({ code: 'QUIZ_NOT_FOUND', message: 'QuestionÃ¡rio pendente nÃ£o encontrado.' });
+  if (!data) return res.status(404).json({ code: 'QUIZ_NOT_FOUND', message: 'Questionário pendente não encontrado.' });
   await supabase.from('quiz_review_events').insert({ quiz_id: data.id, admin_id: req.user.id, action: 'REJECT', reason });
   await audit(req, 'QUIZ_REJECT', 'quiz', data.id, { version: data.version, reason });
   res.json({ ok: true, item: data });
@@ -1523,7 +1523,7 @@ app.post('/api/v1/admin/ai-jobs/:id/retry', ensureAuth, ensureAdmin, asyncRoute(
     .select('id')
     .maybeSingle();
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(409).json({ code: 'JOB_NOT_RETRYABLE', message: 'SÃ³ Ã© possÃ­vel reprocessar jobs que falharam ou foram cancelados.' });
+  if (!data) return res.status(409).json({ code: 'JOB_NOT_RETRYABLE', message: 'Só é possível reprocessar jobs que falharam ou foram cancelados.' });
   await audit(req, 'AI_JOB_RETRY', 'ai_job', data.id);
   res.json({ ok: true });
 }));
@@ -1537,7 +1537,7 @@ app.post('/api/v1/admin/ai-jobs/:id/cancel', ensureAuth, ensureAdmin, asyncRoute
     .select('id')
     .maybeSingle();
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(409).json({ code: 'JOB_NOT_CANCELLABLE', message: 'SÃ³ Ã© possÃ­vel cancelar jobs na fila ou em execuÃ§Ã£o.' });
+  if (!data) return res.status(409).json({ code: 'JOB_NOT_CANCELLABLE', message: 'Só é possível cancelar jobs na fila ou em execução.' });
   await audit(req, 'AI_JOB_CANCEL', 'ai_job', data.id);
   res.json({ ok: true });
 }));
@@ -1555,10 +1555,10 @@ app.get('/api/v1/admin/users', ensureAuth, ensureAdmin, asyncRoute(async (req, r
 app.patch('/api/v1/admin/users/:id', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
   const { status } = req.body || {};
   if (!['ACTIVE', 'SUSPENDED'].includes(status)) {
-    return res.status(400).json({ code: 'INVALID_STATUS', message: 'Status invÃ¡lido.' });
+    return res.status(400).json({ code: 'INVALID_STATUS', message: 'Status inválido.' });
   }
   if (req.params.id === req.user.id) {
-    return res.status(409).json({ code: 'SELF_CHANGE_BLOCKED', message: 'VocÃª nÃ£o pode alterar o status da prÃ³pria conta.' });
+    return res.status(409).json({ code: 'SELF_CHANGE_BLOCKED', message: 'Você não pode alterar o status da própria conta.' });
   }
   const { data, error } = await supabase
     .from('profiles')
@@ -1569,7 +1569,7 @@ app.patch('/api/v1/admin/users/:id', ensureAuth, ensureAdmin, asyncRoute(async (
     .select('id, email, status')
     .maybeSingle();
   if (error) return handleDatabaseError(res, error);
-  if (!data) return res.status(404).json({ code: 'USER_NOT_FOUND', message: 'UsuÃ¡rio nÃ£o encontrado ou nÃ£o pode ser alterado.' });
+  if (!data) return res.status(404).json({ code: 'USER_NOT_FOUND', message: 'Usuário não encontrado ou não pode ser alterado.' });
   await audit(req, 'USER_STATUS_CHANGE', 'user', data.id, { email: data.email, status });
   res.json({ ok: true, item: data });
 }));
@@ -1623,18 +1623,18 @@ app.use((req, res) => {
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
   if (error.type === 'entity.parse.failed') {
-    console.warn(`JSON invÃ¡lido na requisiÃ§Ã£o ${req.method} ${req.path}.`);
+    console.warn(`JSON inválido na requisição ${req.method} ${req.path}.`);
     return res.status(400).json({
       code: 'INVALID_JSON',
-      message: 'O corpo da requisiÃ§Ã£o nÃ£o contÃ©m JSON vÃ¡lido. Verifique aspas, chaves e o cabeÃ§alho Content-Type: application/json.',
+      message: 'O corpo da requisição não contém JSON válido. Verifique aspas, chaves e o cabeçalho Content-Type: application/json.',
     });
   }
   const status = Number(error.statusCode || error.status);
   if (status >= 400 && status < 500) {
-    console.warn(`RequisiÃ§Ã£o invÃ¡lida (${status}) em ${req.method} ${req.path}: ${error.message}`);
+    console.warn(`Requisição inválida (${status}) em ${req.method} ${req.path}: ${error.message}`);
     return res.status(status).json({
       code: status === 413 ? 'REQUEST_TOO_LARGE' : 'INVALID_REQUEST',
-      message: status === 413 ? 'O corpo da requisiÃ§Ã£o excede o limite permitido.' : 'RequisiÃ§Ã£o invÃ¡lida.',
+      message: status === 413 ? 'O corpo da requisição excede o limite permitido.' : 'Requisição inválida.',
     });
   }
   console.error('Unhandled API error:', error.message);
