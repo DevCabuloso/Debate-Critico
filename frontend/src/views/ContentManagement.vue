@@ -30,19 +30,22 @@ async function loadAll() {
 
 async function saveDebate() {
   try {
-    await api('/admin/videos', {
-      method: 'POST',
-      body: {
-        title: debate.title.trim(),
-        youtubeUrl: debate.youtubeUrl.trim(),
-        duration: Number(debate.duration),
-        categories: debate.categories.split(',').map((category) => category.trim()).filter(Boolean),
-        description: debate.description.trim(),
-        rightsBasis: debate.rightsBasis.trim(),
-        language: 'pt-BR',
-      },
-    });
-    Object.assign(debate, { title: '', youtubeUrl: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
+    const body = {
+      title: debate.title.trim(),
+      mediaType: debate.mediaType,
+      categories: debate.categories.split(',').map((category) => category.trim()).filter(Boolean),
+      description: debate.description.trim(),
+      rightsBasis: debate.rightsBasis.trim(),
+      language: 'pt-BR',
+    };
+    if (debate.mediaType === 'TEXT') {
+      body.contentText = debate.contentText.trim();
+    } else {
+      body.youtubeUrl = debate.youtubeUrl.trim();
+      body.duration = Number(debate.duration);
+    }
+    await api('/admin/videos', { method: 'POST', body });
+    Object.assign(debate, { title: '', mediaType: 'VIDEO', youtubeUrl: '', contentText: '', duration: 1200, categories: '', description: '', rightsBasis: '' });
     succeed('Debate salvo como rascunho. Publique após preparar o questionário aprovado.');
     await loadAll();
   } catch (requestError) { fail(requestError.message); }
@@ -84,11 +87,24 @@ onMounted(loadAll);
       <div v-if="loading" class="surface mt-5 p-7 text-sm text-[#64756c]">Carregando conteúdo…</div>
       <template v-else>
         <form v-if="tab === 'debate'" class="surface mt-5 grid gap-5 p-5 sm:p-7" @submit.prevent="saveDebate">
-          <div><h2 class="font-serif text-2xl">Novo debate</h2><p class="mt-1 text-sm text-[#64756c]">O vídeo precisa estar hospedado no YouTube. A plataforma guarda o link e os metadados.</p></div>
+          <div><h2 class="font-serif text-2xl">Novo debate</h2><p class="mt-1 text-sm text-[#64756c]">Escolha o tipo de debate: vídeo do YouTube ou texto escrito.</p></div>
           <div class="grid gap-4 sm:grid-cols-2">
+            <label class="field-label">Tipo de debate
+              <select v-model="debate.mediaType" class="field">
+                <option value="VIDEO">Vídeo (YouTube)</option>
+                <option value="TEXT">Texto escrito</option>
+              </select>
+            </label>
             <label class="field-label">Título<input v-model="debate.title" class="field" maxlength="200" required /></label>
-            <label class="field-label">URL do YouTube<input v-model="debate.youtubeUrl" class="field" type="url" placeholder="https://www.youtube.com/watch?v=…" required /></label>
-            <label class="field-label">Duração em segundos<input v-model.number="debate.duration" class="field" type="number" min="1" required /></label>
+            <template v-if="debate.mediaType === 'VIDEO'">
+              <label class="field-label">URL do YouTube<input v-model="debate.youtubeUrl" class="field" type="url" placeholder="https://www.youtube.com/watch?v=…" required /></label>
+              <label class="field-label">Duração em segundos<input v-model.number="debate.duration" class="field" type="number" min="1" required /></label>
+            </template>
+            <template v-else>
+              <label class="field-label sm:col-span-2">Conteúdo do debate (texto)
+                <textarea v-model="debate.contentText" class="field" rows="12" placeholder="Digite ou cole o texto do debate aqui. Use quebras de linha para parágrafos." required></textarea>
+              </label>
+            </template>
             <label class="field-label">Categorias <span class="font-normal text-[#78877f]">Separadas por vírgula</span><input v-model="debate.categories" class="field" placeholder="política, economia" /></label>
             <label class="field-label sm:col-span-2">Descrição<textarea v-model="debate.description" class="field" rows="3"></textarea></label>
             <label class="field-label sm:col-span-2">Base de direitos / autorização<input v-model="debate.rightsBasis" class="field" maxlength="1000" placeholder="Ex.: licença ou autorização do titular" required /></label>
