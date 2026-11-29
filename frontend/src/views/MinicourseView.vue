@@ -1,12 +1,14 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import { api } from '../lib/api';
 import { clearSession, session } from '../lib/session';
 import { levels, modules, quickTips } from '../data/minicourse';
 
 const router = useRouter();
-const progressKey = `debate-critico:minicurso:v1:${session.user?.id || 'usuario'}`;
 const notice = ref('');
+const progressReady = ref(false);
+const savingProgress = ref(false);
 const activeView = ref('trilha');
 const screen = ref('home');
 const activeModuleId = ref(modules[0]?.id || '');
@@ -19,23 +21,21 @@ const tipCategory = ref('todos');
 const tipQuery = ref('');
 
 function emptyProgress() {
-  return { lessons: [], passed: [], attempts: {} };
+  return { lessons: [], passed: [], attempts: {}, courseCompleted: false };
 }
 
-function readProgress() {
+async function loadProgress() {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(progressKey) || '{}');
-    return {
-      lessons: Array.isArray(saved.lessons) ? [...new Set(saved.lessons)] : [],
-      passed: Array.isArray(saved.passed) ? [...new Set(saved.passed)] : [],
-      attempts: saved.attempts && typeof saved.attempts === 'object' ? saved.attempts : {},
-    };
-  } catch {
-    return emptyProgress();
+    const result = await api('/minicourse/progress');
+    progress.value = result.progress;
+  } catch (requestError) {
+    notice.value = requestError.message;
+  } finally {
+    progressReady.value = true;
   }
 }
 
-const progress = ref(readProgress());
+const progress = ref(emptyProgress());
 const activeModule = computed(() => modules.find((module) => module.id === activeModuleId.value));
 const activeLesson = computed(() => activeModule.value?.lessons.find((lesson) => lesson.id === activeLessonId.value));
 const progressPercent = computed(() => {
@@ -53,14 +53,6 @@ const visibleTips = computed(() => {
 });
 const totalLessons = computed(() => modules.reduce((count, module) => count + module.lessons.length, 0));
 const totalQuestions = computed(() => modules.reduce((count, module) => count + module.questions.length, 0));
-
-function saveProgress() {
-  try {
-    sessionStorage.setItem(progressKey, JSON.stringify(progress.value));
-  } catch {
-    notice.value = 'Não foi possível salvar o progresso neste navegador.';
-  }
-}
 
 function setView(view) {
   activeView.value = view;
@@ -112,6 +104,11 @@ function firstOpenModule() {
 }
 
 function openModule(moduleId) {
+  if (!progressReady.value) return;
+  if (!progress.value.available && !progress.value.courseCompleted) {
+    notice.value = 'Conclua um questionário inicial antes de começar o minicurso.';
+    return;
+  }
   const index = modules.findIndex((module) => module.id === moduleId);
   if (index < 0) return;
   if (!isModuleAvailable(index)) {
@@ -126,6 +123,11 @@ function openModule(moduleId) {
 }
 
 function continueCourse() {
+  if (!progressReady.value) return;
+  if (!progress.value.available && !progress.value.courseCompleted) {
+    notice.value = 'Conclua um questionário inicial antes de começar o minicurso.';
+    return;
+  }
   const module = firstOpenModule();
   if (!module) return;
   const firstLesson = module.lessons.find((lesson) => !hasCompletedLesson(lesson.id));
@@ -137,6 +139,11 @@ function continueCourse() {
 }
 
 function openLesson(moduleId, lessonId) {
+  if (!progressReady.value) return;
+  if (!progress.value.available && !progress.value.courseCompleted) {
+    notice.value = 'Conclua um questionário inicial antes de começar o minicurso.';
+    return;
+  }
   const module = modules.find((item) => item.id === moduleId);
   const lesson = module?.lessons.find((item) => item.id === lessonId);
   if (!module || !lesson) return;
@@ -153,29 +160,33 @@ function openLesson(moduleId, lessonId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function completeLesson() {
+async function completeLesson() {
   const module = activeModule.value;
   const lesson = activeLesson.value;
-  if (!module || !lesson) return;
-  if (!hasCompletedLesson(lesson.id)) {
-    progress.value.lessons.push(lesson.id);
-    saveProgress();
+  if (!module || !lesson || !progressReady.value || savingProgress.value) return;
+  savingProgress.value = true;
+  try {
+    const { progress: updatedProgress } = await api(`/minicourse/lessons/${lesson.id}/complete`, { method: 'POST' });
+    progress.value = updatedProgress;
+    const index = module.lessons.findIndex((item) => item.id === lesson.id);
+    const nextLesson = module.lessons[index + 1];
+    if (nextLesson && isLessonAvailable(module, nextLesson)) openLesson(module.id, nextLesson.id);
+    else openModule(module.id);
+  } catch (requestError) {
+    notice.value = requestError.message;
+  } finally {
+    savingProgress.value = false;
   }
-
-  const index = module.lessons.findIndex((item) => item.id === lesson.id);
-  const nextLesson = module.lessons[index + 1];
-  if (nextLesson && isLessonAvailable(module, nextLesson)) openLesson(module.id, nextLesson.id);
-  else openModule(module.id);
 }
 
 function startQuiz(moduleId) {
   const module = modules.find((item) => item.id === moduleId);
   const index = modules.indexOf(module);
-  if (!module || !isModuleAvailable(index)) return;
+  if (!progressReady.value || (!progress.value.available && !progress.value.courseCompleted) || !module || !isModuleAvailable(index)) return;
   activeModuleId.value = moduleId;
   activeView.value = 'trilha';
   screen.value = 'quiz';
-  quizSession.value = { index: 0, correct: 0, selected: null };
+  quizSession.value = { index: 0, correct: 0, selected: null, answers: Array(module.questions.length).fill(null) };
   quizResult.value = null;
   reflectionAnswer.value = '';
   showModelAnswer.value = false;
@@ -187,6 +198,7 @@ function answerQuestion(optionIndex) {
   if (!quizSession.value || quizSession.value.selected !== null) return;
   const question = activeModule.value.questions[quizSession.value.index];
   quizSession.value.selected = optionIndex;
+  quizSession.value.answers[quizSession.value.index] = optionIndex;
   if (optionIndex === question.correct) quizSession.value.correct += 1;
 }
 
@@ -200,24 +212,30 @@ function nextQuestion() {
   finishQuiz();
 }
 
-function finishQuiz() {
+async function finishQuiz() {
   const module = activeModule.value;
-  const { correct } = quizSession.value;
-  const score = Math.round((correct / module.questions.length) * 100);
-  const lessonsComplete = module.lessons.every((lesson) => hasCompletedLesson(lesson.id));
-  const passed = score >= 70 && lessonsComplete;
-  const previousBest = progress.value.attempts[module.id]?.best || 0;
-
-  progress.value.attempts[module.id] = {
-    best: Math.max(previousBest, score),
-    last: score,
-    total: module.questions.length,
-    correct,
-  };
-  if (passed && !isModuleComplete(module.id)) progress.value.passed.push(module.id);
-  saveProgress();
-  quizResult.value = { score, correct, total: module.questions.length, passed, lessonsComplete };
-  screen.value = 'result';
+  if (!module || savingProgress.value) return;
+  savingProgress.value = true;
+  try {
+    const result = await api(`/minicourse/modules/${module.id}/attempts`, {
+      method: 'POST',
+      body: { answers: quizSession.value.answers },
+    });
+    progress.value = result.progress;
+    quizResult.value = {
+      score: result.score,
+      correct: result.correct,
+      total: result.total,
+      passed: result.passed,
+      lessonsComplete: result.lessonsComplete,
+    };
+    screen.value = 'result';
+    if (result.courseCompleted) notice.value = 'Minicurso concluído. A etapa final dos ciclos foi liberada.';
+  } catch (requestError) {
+    notice.value = requestError.message;
+  } finally {
+    savingProgress.value = false;
+  }
 }
 
 function openTipModule(moduleId) {
@@ -236,6 +254,8 @@ function logout() {
 function printModule() {
   window.print();
 }
+
+onMounted(loadProgress);
 </script>
 
 <template>
@@ -266,17 +286,26 @@ function printModule() {
     </header>
 
     <main class="course-shell">
+      <p v-if="!progressReady" class="course-notice" role="status">Carregando o progresso do minicurso…</p>
       <p v-if="notice" class="course-notice" role="status">{{ notice }}</p>
 
       <template v-if="activeView === 'trilha'">
         <template v-if="screen === 'home'">
+          <section v-if="progressReady && !progress.available && !progress.courseCompleted" class="course-notice">
+            Para preservar a comparação do seu desempenho, conclua primeiro o questionário inicial de um debate.
+            <RouterLink to="/app" class="course-text-link">Ir aos debates →</RouterLink>
+          </section>
+          <section v-if="progress.courseCompleted" class="course-notice">
+            Minicurso concluído e associado à sua conta. As avaliações finais dos ciclos estão liberadas.
+            <RouterLink to="/app" class="course-text-link">Voltar aos debates →</RouterLink>
+          </section>
           <section class="course-hero">
             <div>
               <p class="course-eyebrow">Pensamento crítico · análise de discursos</p>
               <h1>Aprender a ler o que está por trás das palavras.</h1>
               <p class="course-hero-copy">Quatro módulos para entender argumentos, reconhecer falácias, analisar persuasão e checar informações. Avance no seu ritmo: cada etapa prepara a próxima.</p>
               <div class="course-hero-actions">
-                <button class="course-button" @click="continueCourse">Continuar a trilha <span aria-hidden="true">→</span></button>
+                <button class="course-button" :disabled="!progressReady || (!progress.available && !progress.courseCompleted)" @click="continueCourse">Continuar a trilha <span aria-hidden="true">→</span></button>
                 <RouterLink class="course-button-outline" to="/app">Aplicar nos debates</RouterLink>
               </div>
               <div class="course-hero-stats">
@@ -300,7 +329,7 @@ function printModule() {
               <div><span class="course-eyebrow">A trilha</span><h2>Quatro módulos, uma ordem que faz sentido</h2><p>Primeiro compreenda a estrutura do argumento; depois identifique falhas; em seguida analise estratégias de persuasão; por fim verifique alegações e fontes.</p></div>
             </div>
             <div class="course-module-list">
-              <button v-for="(module, index) in modules" :key="module.id" class="course-module-row" :disabled="!isModuleAvailable(index)" @click="openModule(module.id)">
+              <button v-for="(module, index) in modules" :key="module.id" class="course-module-row" :disabled="!progressReady || (!progress.available && !progress.courseCompleted) || !isModuleAvailable(index)" @click="openModule(module.id)">
                 <span class="course-module-number">{{ module.number }}</span>
                 <span class="course-module-main">
                   <strong class="course-module-title">Módulo {{ module.number }} — {{ module.title }}</strong>
@@ -333,7 +362,7 @@ function printModule() {
               <button class="course-button-outline" @click="setView('macetes')">Abrir consulta rápida</button>
             </div>
             <div class="course-notice">Persuasão não é sinônimo de manipulação, e uma falácia em uma frase não torna automaticamente todo o discurso falso. O curso analisa razões e evidências, não partidos ou identidades.<br><br><strong>Todas as falas, personagens e situações retratadas são fictícias.</strong></div>
-            <p class="course-local-note">Seu progresso é salvo neste navegador para esta conta.</p>
+            <p class="course-local-note">Seu progresso é salvo na sua conta e pode ser retomado em outro dispositivo.</p>
           </section>
         </template>
 
@@ -404,7 +433,7 @@ function printModule() {
               <div id="course-takeaways" class="course-content-block"><div class="course-takeaways"><span class="course-eyebrow">Em síntese</span><ul><li v-for="item in activeLesson.takeaways" :key="item">{{ item }}</li></ul></div></div>
               <div class="course-lesson-footer">
                 <button class="course-button-outline" @click="openModule(activeModule.id)">← Voltar ao módulo</button>
-                <button class="course-button" @click="completeLesson">{{ hasCompletedLesson(activeLesson.id) ? 'Aula concluída ✓' : 'Concluir e continuar →' }}</button>
+                <button class="course-button" :disabled="savingProgress || !progressReady" @click="completeLesson">{{ savingProgress ? 'Salvando…' : hasCompletedLesson(activeLesson.id) ? 'Aula concluída ✓' : 'Concluir e continuar →' }}</button>
               </div>
             </article>
             <aside class="course-paper course-lesson-sidebar">
@@ -436,7 +465,7 @@ function printModule() {
               <strong>{{ quizSession.selected === activeModule.questions[quizSession.index].correct ? 'Boa análise.' : 'Revise o raciocínio.' }}</strong>
               {{ activeModule.questions[quizSession.index].explanation }}
             </div>
-            <button v-if="quizSession.selected !== null" class="course-button course-next-question" @click="nextQuestion">{{ quizSession.index + 1 < activeModule.questions.length ? 'Próxima questão →' : 'Conferir resultado →' }}</button>
+            <button v-if="quizSession.selected !== null" class="course-button course-next-question" :disabled="savingProgress" @click="nextQuestion">{{ savingProgress ? 'Registrando…' : quizSession.index + 1 < activeModule.questions.length ? 'Próxima questão →' : 'Conferir resultado →' }}</button>
             <p class="course-eyebrow course-score-line">{{ quizSession.correct }} acerto{{ quizSession.correct === 1 ? '' : 's' }} até aqui</p>
           </section>
         </template>

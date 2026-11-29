@@ -365,6 +365,31 @@ create table if not exists public.lesson_progress (
   unique (cycle_id, lesson_id)
 );
 
+create table if not exists public.user_minicourse_lessons (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  lesson_id text not null,
+  completed_at timestamptz not null default now(),
+  primary key (user_id, lesson_id)
+);
+
+create table if not exists public.user_minicourse_modules (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  module_id text not null,
+  best_score integer not null default 0 check (best_score between 0 and 100),
+  last_score integer not null default 0 check (last_score between 0 and 100),
+  last_correct integer not null default 0 check (last_correct >= 0),
+  question_count integer not null default 0 check (question_count >= 0),
+  attempts integer not null default 0 check (attempts >= 0),
+  passed_at timestamptz,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, module_id)
+);
+
+create table if not exists public.user_minicourse_completions (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  completed_at timestamptz not null default now()
+);
+
 create table if not exists public.quiz_attempts (
   id uuid primary key default gen_random_uuid(),
   cycle_id uuid not null references public.user_cycles(id) on delete cascade,
@@ -436,6 +461,8 @@ create index if not exists user_cycles_user_status_idx on public.user_cycles (us
 create index if not exists user_cycles_video_idx on public.user_cycles (video_id, status);
 create index if not exists video_watch_events_cycle_stage_ts_idx on public.video_watch_events (cycle_id, stage, server_ts);
 create index if not exists lesson_progress_cycle_idx on public.lesson_progress (cycle_id);
+create index if not exists user_minicourse_lessons_user_idx on public.user_minicourse_lessons (user_id);
+create index if not exists user_minicourse_modules_user_idx on public.user_minicourse_modules (user_id);
 create index if not exists quiz_attempts_cycle_status_idx on public.quiz_attempts (cycle_id, status);
 create index if not exists user_answers_attempt_idx on public.user_answers (attempt_id);
 create index if not exists audit_logs_actor_created_idx on public.audit_logs (actor_id, created_at desc);
@@ -469,6 +496,9 @@ alter table public.user_cycles enable row level security;
 alter table public.video_watch_events enable row level security;
 alter table public.video_progress enable row level security;
 alter table public.lesson_progress enable row level security;
+alter table public.user_minicourse_lessons enable row level security;
+alter table public.user_minicourse_modules enable row level security;
+alter table public.user_minicourse_completions enable row level security;
 alter table public.quiz_attempts enable row level security;
 alter table public.attempt_question_order enable row level security;
 alter table public.user_answers enable row level security;
@@ -616,6 +646,9 @@ revoke all on public.user_cycles, public.video_progress, public.lesson_progress,
   public.audit_logs from anon, authenticated;
 grant select on public.user_cycles, public.video_progress, public.lesson_progress,
   public.audit_logs to authenticated;
+
+revoke all on public.user_minicourse_lessons, public.user_minicourse_modules,
+  public.user_minicourse_completions from anon, authenticated;
 
 -- Por design, nao conceda acesso direto ao cliente a transcricoes, dados da IA,
 -- questionarios, respostas, gabaritos, tentativas ou eventos de reproducao.

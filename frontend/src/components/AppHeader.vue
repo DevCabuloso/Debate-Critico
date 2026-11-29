@@ -33,6 +33,7 @@ const emit = defineEmits(['logout']);
         <template v-if="area === 'user'">
           <RouterLink to="/app" active-class="active" exact-active-class="active">Debates</RouterLink>
           <RouterLink to="/app/curso" active-class="active" exact-active-class="active">Minicurso</RouterLink>
+          <RouterLink to="/app/relatorio" active-class="active" exact-active-class="active">Relatório</RouterLink>
           <RouterLink v-if="userRole === 'ADMIN'" to="/admin" active-class="active" exact-active-class="active">Administração</RouterLink>
         </template>
         <template v-else>

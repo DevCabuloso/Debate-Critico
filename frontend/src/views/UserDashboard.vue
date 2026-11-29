@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../lib/api';
 import { clearSession, session } from '../lib/session';
@@ -11,21 +11,25 @@ const loading = ref(false);
 const error = ref('');
 const notice = ref('');
 const videos = ref([]);
-const quizzes = ref([]);
-const reports = ref([]);
 const cycle = ref(null);
 const attempt = ref(null);
+const startingAttempt = ref(false);
 const resultMessage = ref('');
 const selectedAnswers = ref({});
+const playerContainer = ref(null);
+const playerError = ref('');
 
 const currentVideo = computed(() => videos.value.find((video) => video.id === cycle.value?.videoId));
-const submittedReports = computed(() => reports.value.filter((report) => report.status === 'SUBMITTED' && report.score != null));
-const averageScore = computed(() => submittedReports.value.length
-  ? Math.round(submittedReports.value.reduce((sum, item) => sum + Number(item.score), 0) / submittedReports.value.length)
-  : null);
-const completedCycles = computed(() => new Set(reports.value
-  .filter((report) => report.attemptType === 'FINAL' && report.status === 'SUBMITTED')
-  .map((report) => report.cycleId)).size);
+const isVideoStage = computed(() => ['INITIAL_VIDEO', 'FINAL_VIDEO'].includes(cycle.value?.state));
+const videoStageKey = computed(() => isVideoStage.value && currentVideo.value?.youtubeId
+  ? `${cycle.value.id}:${cycle.value.state}:${currentVideo.value.youtubeId}`
+  : '');
+let player;
+let heartbeatTimer;
+let lastVideoPosition = null;
+let youtubeApiPromise;
+let sendingVideoEvents = false;
+const videoEventQueue = [];
 
 function message(errorText = '', successText = '') {
   error.value = errorText;
@@ -36,14 +40,8 @@ async function loadDashboard() {
   loading.value = true;
   message();
   try {
-    const [videoResult, quizResult, reportResult] = await Promise.all([
-      api('/videos'),
-      api('/quizzes'),
-      api('/reports/me'),
-    ]);
+    const videoResult = await api('/videos');
     videos.value = videoResult.items || [];
-    quizzes.value = quizResult.items || [];
-    reports.value = reportResult.items || [];
   } catch (requestError) {
     message(requestError.message);
   } finally {
@@ -67,27 +65,147 @@ async function startCycle(video) {
 
 async function refreshCycle() {
   if (!cycle.value) return;
-  const { item } = await api(`/cycles/${cycle.value.id}`);
-  cycle.value = item;
-}
-
-async function registerPlaybackEvent() {
-  if (!cycle.value) return;
-  message();
   try {
-    const { cycle: updated } = await api(`/cycles/${cycle.value.id}/video-events`, {
-      method: 'POST',
-      body: { events: [{ type: 'ENDED', position: 0 }] },
-    });
-    cycle.value = updated;
-    notice.value = 'Visualização concluída. Agora você pode iniciar o questionário.';
+    const { item } = await api(`/cycles/${cycle.value.id}/refresh-stage`, { method: 'POST' });
+    cycle.value = item;
+    notice.value = item.state.endsWith('_QUIZ') ? 'Avaliação liberada.' : 'Etapa atualizada.';
+    error.value = '';
   } catch (requestError) {
     message(requestError.message);
   }
 }
 
+function loadYoutubeApi() {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (youtubeApiPromise) return youtubeApiPromise;
+
+  youtubeApiPromise = new Promise((resolve, reject) => {
+    const previousCallback = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof previousCallback === 'function') previousCallback();
+      resolve(window.YT);
+    };
+    const script = document.createElement('script');
+    script.src = 'https://www.youtube.com/iframe_api';
+    script.onerror = () => reject(new Error('Não foi possível carregar o player do YouTube.'));
+    document.head.appendChild(script);
+  });
+  return youtubeApiPromise;
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+  heartbeatTimer = null;
+  lastVideoPosition = null;
+}
+
+function sendVideoEvent(cycleId, event) {
+  videoEventQueue.push({ cycleId, event });
+  if (!sendingVideoEvents) void flushVideoEvents();
+}
+
+async function flushVideoEvents() {
+  sendingVideoEvents = true;
+  try {
+    while (videoEventQueue.length) {
+      const { cycleId, event } = videoEventQueue.shift();
+      const { cycle: updated } = await api(`/cycles/${cycleId}/video-events`, {
+        method: 'POST',
+        body: { events: [event] },
+      });
+      if (cycle.value?.id === cycleId) {
+        cycle.value = updated;
+        if (event.type === 'ENDED') notice.value = 'Debate encerrado. Avaliação liberada.';
+      }
+    }
+  } catch (requestError) {
+    videoEventQueue.length = 0;
+    message(requestError.message);
+  } finally {
+    sendingVideoEvents = false;
+  }
+}
+
+function startHeartbeat(cycleId) {
+  stopHeartbeat();
+  lastVideoPosition = player.getCurrentTime();
+  sendVideoEvent(cycleId, {
+    type: 'PLAY',
+    position: lastVideoPosition,
+    playbackRate: player.getPlaybackRate(),
+  });
+  heartbeatTimer = window.setInterval(() => {
+    if (!player || player.getPlayerState() !== window.YT.PlayerState.PLAYING) return;
+    const position = player.getCurrentTime();
+    const playbackRate = player.getPlaybackRate();
+    const skippedAhead = lastVideoPosition !== null
+      && (position < lastVideoPosition - 1 || position - lastVideoPosition > 12 * playbackRate + 2);
+    sendVideoEvent(cycleId, {
+      type: skippedAhead ? 'SEEK' : 'HEARTBEAT',
+      position,
+      playbackRate,
+    });
+    lastVideoPosition = position;
+  }, 10000);
+}
+
+function destroyPlayer() {
+  stopHeartbeat();
+  if (player) player.destroy();
+  player = null;
+}
+
+async function initializePlayer(cycleId, youtubeId) {
+  destroyPlayer();
+  playerError.value = '';
+  await nextTick();
+  if (!playerContainer.value) return;
+
+  try {
+    const youtube = await loadYoutubeApi();
+    if (cycle.value?.id !== cycleId || !playerContainer.value) return;
+    const playerTarget = document.createElement('div');
+    playerTarget.id = `youtube-player-${cycleId}-${Date.now()}`;
+    playerContainer.value.replaceChildren(playerTarget);
+    player = new youtube.Player(playerTarget.id, {
+      width: 640,
+      height: 360,
+      videoId: youtubeId,
+      playerVars: { origin: window.location.origin, playsinline: 1, rel: 0 },
+      events: {
+        onReady(event) {
+          const iframe = event.target.getIframe();
+          iframe.style.width = '100%';
+          iframe.style.height = '100%';
+          iframe.style.display = 'block';
+        },
+        onStateChange(event) {
+          if (event.data === youtube.PlayerState.PLAYING) {
+            startHeartbeat(cycleId);
+          } else if (event.data === youtube.PlayerState.PAUSED) {
+            const position = player.getCurrentTime();
+            stopHeartbeat();
+            sendVideoEvent(cycleId, { type: 'PAUSE', position, playbackRate: player.getPlaybackRate() });
+          } else if (event.data === youtube.PlayerState.ENDED) {
+            const position = player.getCurrentTime();
+            stopHeartbeat();
+            sendVideoEvent(cycleId, { type: 'HEARTBEAT', position, playbackRate: player.getPlaybackRate() });
+            sendVideoEvent(cycleId, { type: 'ENDED', position, playbackRate: player.getPlaybackRate() });
+          }
+        },
+        onError(event) {
+          playerError.value = `O YouTube não conseguiu carregar este vídeo (erro ${event.data}).`;
+        },
+      },
+    });
+  } catch (requestError) {
+    playerError.value = requestError.message;
+  }
+}
+
 async function beginAttempt() {
-  if (!cycle.value) return;
+  if (!cycle.value || startingAttempt.value || attempt.value) return;
+  startingAttempt.value = true;
   const attemptType = cycle.value.state.startsWith('FINAL_') ? 'final' : 'initial';
   message();
   try {
@@ -100,6 +218,8 @@ async function beginAttempt() {
     resultMessage.value = '';
   } catch (requestError) {
     message(requestError.message);
+  } finally {
+    startingAttempt.value = false;
   }
 }
 
@@ -119,15 +239,10 @@ async function submitAttempt() {
     const result = await api(`/attempts/${attempt.value.id}/submit`, { method: 'POST', body: { answers } });
     resultMessage.value = `Resultado: ${result.score}% (${result.correct} de ${result.total}).`;
     attempt.value = null;
-    await Promise.all([refreshCycle(), loadReports()]);
+    await refreshCycle();
   } catch (requestError) {
     message(requestError.message);
   }
-}
-
-async function loadReports() {
-  const { items } = await api('/reports/me');
-  reports.value = items || [];
 }
 
 function logout() {
@@ -135,7 +250,16 @@ function logout() {
   router.replace('/');
 }
 
+watch(videoStageKey, (key) => {
+  if (!key) {
+    destroyPlayer();
+    return;
+  }
+  initializePlayer(cycle.value.id, currentVideo.value.youtubeId);
+}, { flush: 'post' });
+
 onMounted(loadDashboard);
+onUnmounted(destroyPlayer);
 </script>
 
 <template>
@@ -146,10 +270,11 @@ onMounted(loadDashboard);
       <aside class="surface h-fit p-3">
         <p class="px-3 py-2 text-[11px] font-bold tracking-[.16em] text-[#78877f]">ÁREA DO USUÁRIO</p>
         <nav class="grid gap-1">
-          <button v-for="item in [['debates', 'Debates'], ['quizzes', 'Questionários'], ['performance', 'Desempenho'], ['minicourse', 'Minicurso']]" :key="item[0]"
+          <button v-for="item in [['debates', 'Debates'], ['minicourse', 'Minicurso']]" :key="item[0]"
             class="rounded-lg px-3 py-2.5 text-left text-sm font-semibold transition"
             :class="tab === item[0] ? 'bg-[#eaf2ed] text-[#235d46]' : 'text-[#53645a] hover:bg-[#f4f7f4]'"
             @click="tab = item[0]">{{ item[1] }}</button>
+          <RouterLink to="/app/relatorio" class="rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-[#53645a] hover:bg-[#f4f7f4]">Relatório</RouterLink>
         </nav>
         <div class="mt-5 border-t border-[#e8ede9] px-3 pt-4 text-xs leading-5 text-[#78877f]">Aprender a ouvir, analisar evidências e formar conclusões próprias.</div>
       </aside>
@@ -187,22 +312,19 @@ onMounted(loadDashboard);
                   <p class="font-semibold">{{ currentVideo?.title || 'Debate selecionado' }} · Ciclo {{ cycle.cycleNumber }}</p>
                   <p class="mt-1 text-sm text-[#64756c]">Etapa atual: {{ cycle.state }}</p>
                   <div class="mt-4 flex flex-wrap gap-2">
-                    <button v-if="cycle.state === 'INITIAL_VIDEO' || cycle.state === 'FINAL_VIDEO'"
-                      class="secondary-button text-sm"
-                      @click="registerPlaybackEvent">
-                      Concluir vídeo e ir ao questionário
-                    </button>
                     <button class="secondary-button text-sm" @click="refreshCycle">Atualizar etapa</button>
-                    <button v-if="cycle.state.endsWith('_QUIZ')" class="primary-button text-sm" @click="beginAttempt">
-                      Iniciar avaliação {{ cycle.state.startsWith('FINAL_') ? 'final' : 'inicial' }}
+                    <button v-if="cycle.state.endsWith('_QUIZ')" class="primary-button text-sm"
+                      :disabled="startingAttempt" @click="beginAttempt">
+                      {{ startingAttempt ? 'Abrindo avaliação…' : `Iniciar avaliação ${cycle.state.startsWith('FINAL_') ? 'final' : 'inicial'}` }}
                     </button>
+                    <RouterLink v-if="cycle.state === 'LEARNING'" to="/app/curso" class="primary-button text-sm">Continuar minicurso</RouterLink>
                   </div>
                 </div>
-                <iframe v-if="currentVideo?.youtubeId"
-                  class="aspect-video w-full rounded-xl bg-black"
-                  :src="`https://www.youtube-nocookie.com/embed/${currentVideo.youtubeId}`"
-                  :title="currentVideo.title" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
-                <p v-if="cycle.state === 'LEARNING'" class="text-sm text-[#64756c]">A etapa antiga foi desativada. Atualize o ciclo para continuar sem videoaulas; o minicurso continua opcional.</p>
+                <div v-if="isVideoStage && currentVideo?.youtubeId" ref="playerContainer" class="aspect-video w-full overflow-hidden rounded-xl bg-black"></div>
+                <p v-if="playerError" class="notice error" role="alert">{{ playerError }}</p>
+                <p v-if="cycle.state === 'INITIAL_VIDEO'" class="text-sm text-[#64756c]">Assista ao debate se desejar. Clique em “Atualizar etapa” quando quiser iniciar o questionário inicial.</p>
+                <p v-if="cycle.state === 'FINAL_VIDEO'" class="text-sm text-[#64756c]">Reassista ao mesmo debate se desejar. Clique em “Atualizar etapa” quando quiser iniciar o questionário final.</p>
+                <p v-if="cycle.state === 'LEARNING'" class="text-sm text-[#64756c]">Conclua o minicurso uma única vez para liberar a segunda exibição deste debate e dos próximos ciclos.</p>
                 <p v-if="resultMessage" class="notice success">{{ resultMessage }}</p>
                 <form v-if="attempt" class="grid gap-4" @submit.prevent="submitAttempt">
                   <fieldset v-for="(question, index) in attempt.questions" :key="question.id" class="surface bg-[#fbfcfb] p-4">
@@ -217,35 +339,6 @@ onMounted(loadDashboard);
                 </form>
               </div>
             </section>
-          </section>
-
-          <section v-else-if="tab === 'quizzes'">
-            <div class="mb-6"><p class="text-xs font-bold tracking-[.18em] text-[#34745b]">AVALIAÇÃO</p><h1 class="mt-2 font-serif text-4xl">Questionários</h1><p class="mt-2 text-[#64756c]">Questionários aprovados disponíveis para os debates.</p></div>
-            <div v-if="!quizzes.length" class="surface p-7 text-sm text-[#64756c]">Ainda não há questionários aprovados disponíveis.</div>
-            <div class="grid gap-4 sm:grid-cols-2">
-              <article v-for="quiz in quizzes" :key="quiz.id" class="surface p-5">
-                <p class="text-xs font-semibold text-[#34745b]">{{ quiz.categories?.join(' · ') || 'Categorias diversas' }}</p>
-                <h2 class="mt-2 text-lg font-bold">{{ quiz.videoTitle }}</h2>
-                <p class="mt-1 text-sm text-[#64756c]">{{ quiz.questionCount }} questões · Versão {{ quiz.version }}</p>
-                <button class="secondary-button mt-4 text-sm" @click="tab = 'debates'">Ver debate</button>
-              </article>
-            </div>
-          </section>
-
-          <section v-else-if="tab === 'performance'">
-            <div class="mb-6"><p class="text-xs font-bold tracking-[.18em] text-[#34745b]">ACOMPANHAMENTO</p><h1 class="mt-2 font-serif text-4xl">Desempenho</h1><p class="mt-2 text-[#64756c]">Histórico das avaliações realizadas.</p></div>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <article class="surface p-5"><p class="text-sm text-[#64756c]">Avaliações concluídas</p><strong class="mt-2 block text-3xl">{{ submittedReports.length }}</strong></article>
-              <article class="surface p-5"><p class="text-sm text-[#64756c]">Média geral</p><strong class="mt-2 block text-3xl">{{ averageScore == null ? '—' : `${averageScore}%` }}</strong></article>
-              <article class="surface p-5"><p class="text-sm text-[#64756c]">Ciclos concluídos</p><strong class="mt-2 block text-3xl">{{ completedCycles }}</strong></article>
-            </div>
-            <div class="mt-5 grid gap-3">
-              <article v-for="report in reports" :key="report.id" class="surface flex flex-wrap items-center justify-between gap-2 p-4">
-                <div><h2 class="font-semibold">{{ report.videoTitle || 'Debate' }}</h2><p class="mt-1 text-sm text-[#64756c]">Avaliação {{ report.attemptType === 'FINAL' ? 'final' : 'inicial' }} · Ciclo {{ report.cycleNumber }}</p></div>
-                <span class="rounded-full bg-[#edf4ef] px-3 py-1 text-sm font-semibold text-[#235d46]">{{ report.status === 'SUBMITTED' ? `${report.score}%` : 'Em andamento' }}</span>
-              </article>
-              <p v-if="!reports.length" class="surface p-6 text-sm text-[#64756c]">Seus resultados aparecerão aqui após as avaliações.</p>
-            </div>
           </section>
 
           <section v-else>
@@ -267,7 +360,7 @@ onMounted(loadDashboard);
                 <div><span>03</span><p><strong>Aplique</strong> seus critérios na análise de debates.</p></div>
               </div>
             </article>
-            <p class="mt-4 text-xs leading-5 text-[#78877f]">O minicurso é opcional e não bloqueia a avaliação final dos ciclos de debate.</p>
+            <p class="mt-4 text-xs leading-5 text-[#78877f]">O minicurso é obrigatório uma única vez por usuário. Após a conclusão, o acesso às etapas finais dos ciclos fica liberado.</p>
           </section>
         </template>
       </main>

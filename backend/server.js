@@ -5,6 +5,8 @@ const { createClient } = require('@supabase/supabase-js');
 const createRegistrationRouter = require('./routes/registration');
 const createAdminContentRouter = require('./routes/admin-content');
 const createAdminProfilesRouter = require('./routes/admin-profiles');
+const { modules: minicourseModules } = require('./minicourse');
+const { calculateUniqueWatchedSeconds, hasVideoEnded } = require('./video-progress');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -52,12 +54,16 @@ function toVideo(video) {
     id: video.id,
     title: video.title,
     description: video.description,
+    mediaType: video.media_type || 'VIDEO',
+    contentText: video.content_text || null,
     youtubeUrl: video.youtube_url,
     youtubeId: video.youtube_id,
     duration: video.duration_seconds,
     language: video.language,
     status: video.status,
     embeddable: video.embeddable,
+    difficultyLevel: video.difficulty_level,
+    equivalenceGroup: video.equivalence_group || null,
     categories: (video.video_category_relations || [])
       .map((relation) => relation.video_categories?.name)
       .filter(Boolean),
@@ -186,19 +192,31 @@ async function getCycle(cycleId, userId) {
     .eq('id', cycleId)
     .eq('user_id', userId)
     .maybeSingle();
-  if (result.error || !result.data || result.data.state !== 'LEARNING') return result;
+  if (result.error || !result.data || result.data.status !== 'ACTIVE'
+    || !['LEARNING', 'FINAL_QUIZ'].includes(result.data.state)) return result;
 
-  const migrated = await supabase
+  const { data: completion, error: completionError } = await supabase
+    .from('user_minicourse_completions')
+    .select('user_id')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (completionError) return { data: null, error: completionError };
+
+  let requiredState = result.data.state;
+  if (result.data.state === 'LEARNING' && completion) requiredState = 'FINAL_VIDEO';
+  if (result.data.state === 'FINAL_QUIZ' && !completion) requiredState = 'LEARNING';
+  if (requiredState === result.data.state) return result;
+
+  const updated = await supabase
     .from('user_cycles')
-    .update({ state: 'FINAL_QUIZ', state_updated_at: new Date().toISOString() })
+    .update({ state: requiredState, state_updated_at: new Date().toISOString() })
     .eq('id', cycleId)
     .eq('user_id', userId)
     .eq('status', 'ACTIVE')
-    .eq('state', 'LEARNING')
+    .eq('state', result.data.state)
     .select('*')
     .maybeSingle();
-  if (migrated.error || migrated.data) return migrated;
-
+  if (updated.error || updated.data) return updated;
   return supabase
     .from('user_cycles')
     .select('*')
@@ -219,6 +237,75 @@ function toCycle(cycle) {
     startedAt: cycle.started_at,
     completedAt: cycle.completed_at,
   };
+}
+
+async function loadMinicourseProgress(userId) {
+  const [lessonsResult, modulesResult, completionResult, initialAttemptResult] = await Promise.all([
+    supabase.from('user_minicourse_lessons').select('lesson_id').eq('user_id', userId),
+    supabase.from('user_minicourse_modules')
+      .select('module_id, best_score, last_score, last_correct, question_count, attempts, passed_at')
+      .eq('user_id', userId),
+    supabase.from('user_minicourse_completions')
+      .select('completed_at')
+      .eq('user_id', userId)
+      .maybeSingle(),
+    supabase.from('quiz_attempts')
+      .select('id, user_cycles!inner(user_id)')
+      .eq('user_cycles.user_id', userId)
+      .eq('attempt_type', 'INITIAL')
+      .eq('status', 'SUBMITTED')
+      .limit(1)
+      .maybeSingle(),
+  ]);
+  const error = lessonsResult.error || modulesResult.error || completionResult.error || initialAttemptResult.error;
+  if (error) return { error };
+
+  const moduleRows = new Map(modulesResult.data.map((item) => [item.module_id, item]));
+  return {
+    progress: {
+      lessons: lessonsResult.data.map((item) => item.lesson_id),
+      passed: modulesResult.data.filter((item) => item.passed_at).map((item) => item.module_id),
+      attempts: Object.fromEntries(modulesResult.data.map((item) => [item.module_id, {
+        best: item.best_score,
+        last: item.last_score,
+        total: item.question_count,
+        correct: item.last_correct,
+        count: item.attempts,
+      }])),
+      courseCompleted: Boolean(completionResult.data?.completed_at),
+      completedAt: completionResult.data?.completed_at || null,
+      available: Boolean(initialAttemptResult.data) || Boolean(completionResult.data?.completed_at),
+    },
+  };
+}
+
+async function completeMinicourseIfEligible(userId) {
+  const [lessonsResult, modulesResult] = await Promise.all([
+    supabase.from('user_minicourse_lessons').select('lesson_id').eq('user_id', userId),
+    supabase.from('user_minicourse_modules').select('module_id, passed_at').eq('user_id', userId),
+  ]);
+  const error = lessonsResult.error || modulesResult.error;
+  if (error) return { error };
+
+  const lessonIds = new Set(lessonsResult.data.map((item) => item.lesson_id));
+  const passedModules = new Set(modulesResult.data.filter((item) => item.passed_at).map((item) => item.module_id));
+  const completed = minicourseModules.every((module) =>
+    passedModules.has(module.id) && module.lessonIds.every((lessonId) => lessonIds.has(lessonId)));
+  if (!completed) return { completed: false };
+
+  const { error: completionError } = await supabase
+    .from('user_minicourse_completions')
+    .upsert({ user_id: userId }, { onConflict: 'user_id', ignoreDuplicates: true });
+  if (completionError) return { error: completionError };
+
+  const { error: cyclesError } = await supabase
+    .from('user_cycles')
+    .update({ state: 'FINAL_VIDEO', state_updated_at: new Date().toISOString() })
+    .eq('user_id', userId)
+    .eq('status', 'ACTIVE')
+    .eq('state', 'LEARNING');
+  if (cyclesError) return { error: cyclesError };
+  return { completed: true };
 }
 
 app.get('/api/v1/health', (req, res) => {
@@ -249,6 +336,153 @@ app.get('/api/v1/videos/:id', asyncRoute(async (req, res) => {
   if (error) return handleDatabaseError(res, error);
   if (!data) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
   res.json({ item: toVideo(data) });
+}));
+
+app.get('/api/v1/minicourse/progress', ensureAuth, asyncRoute(async (req, res) => {
+  const { progress, error } = await loadMinicourseProgress(req.user.id);
+  if (error) return handleDatabaseError(res, error);
+  res.json({ progress });
+}));
+
+app.post('/api/v1/minicourse/lessons/:lessonId/complete', ensureAuth, asyncRoute(async (req, res) => {
+  const { progress: currentProgress, error: progressError } = await loadMinicourseProgress(req.user.id);
+  if (progressError) return handleDatabaseError(res, progressError);
+  if (!currentProgress.available && !currentProgress.courseCompleted) {
+    return res.status(409).json({ code: 'MINICOURSE_LOCKED', message: 'Conclua um questionário inicial antes de começar o minicurso.' });
+  }
+
+  const moduleIndex = minicourseModules.findIndex((module) => module.lessonIds.includes(req.params.lessonId));
+  if (moduleIndex < 0) {
+    return res.status(404).json({ code: 'LESSON_NOT_FOUND', message: 'Aula do minicurso não encontrada.' });
+  }
+
+  const module = minicourseModules[moduleIndex];
+  const lessonIndex = module.lessonIds.indexOf(req.params.lessonId);
+  const { data: existingLesson, error: existingError } = await supabase
+    .from('user_minicourse_lessons')
+    .select('lesson_id')
+    .eq('user_id', req.user.id)
+    .eq('lesson_id', req.params.lessonId)
+    .maybeSingle();
+  if (existingError) return handleDatabaseError(res, existingError);
+
+  if (!existingLesson && lessonIndex > 0) {
+    const { data: previousLesson, error } = await supabase
+      .from('user_minicourse_lessons')
+      .select('lesson_id')
+      .eq('user_id', req.user.id)
+      .eq('lesson_id', module.lessonIds[lessonIndex - 1])
+      .maybeSingle();
+    if (error) return handleDatabaseError(res, error);
+    if (!previousLesson) {
+      return res.status(409).json({ code: 'LESSON_ORDER_INVALID', message: 'Conclua as aulas anteriores antes de avançar.' });
+    }
+  }
+
+  if (!existingLesson && lessonIndex === 0 && moduleIndex > 0) {
+    const { data: previousModule, error } = await supabase
+      .from('user_minicourse_modules')
+      .select('passed_at')
+      .eq('user_id', req.user.id)
+      .eq('module_id', minicourseModules[moduleIndex - 1].id)
+      .maybeSingle();
+    if (error) return handleDatabaseError(res, error);
+    if (!previousModule?.passed_at) {
+      return res.status(409).json({ code: 'MODULE_ORDER_INVALID', message: 'Aprove o módulo anterior antes de avançar.' });
+    }
+  }
+
+  if (!existingLesson) {
+    const { error } = await supabase
+      .from('user_minicourse_lessons')
+      .insert({ user_id: req.user.id, lesson_id: req.params.lessonId });
+    if (error && error.code !== '23505') return handleDatabaseError(res, error);
+  }
+
+  const { progress, error } = await loadMinicourseProgress(req.user.id);
+  if (error) return handleDatabaseError(res, error);
+  res.json({ progress });
+}));
+
+app.post('/api/v1/minicourse/modules/:moduleId/attempts', ensureAuth, asyncRoute(async (req, res) => {
+  const { progress: currentProgress, error: progressError } = await loadMinicourseProgress(req.user.id);
+  if (progressError) return handleDatabaseError(res, progressError);
+  if (!currentProgress.available) {
+    return res.status(409).json({ code: 'MINICOURSE_LOCKED', message: 'Conclua um questionário inicial antes de começar o minicurso.' });
+  }
+
+  const moduleIndex = minicourseModules.findIndex((item) => item.id === req.params.moduleId);
+  if (moduleIndex < 0) {
+    return res.status(404).json({ code: 'MODULE_NOT_FOUND', message: 'Módulo do minicurso não encontrado.' });
+  }
+
+  if (moduleIndex > 0) {
+    const { data: previousModule, error } = await supabase
+      .from('user_minicourse_modules')
+      .select('passed_at')
+      .eq('user_id', req.user.id)
+      .eq('module_id', minicourseModules[moduleIndex - 1].id)
+      .maybeSingle();
+    if (error) return handleDatabaseError(res, error);
+    if (!previousModule?.passed_at) {
+      return res.status(409).json({ code: 'MODULE_ORDER_INVALID', message: 'Aprove o módulo anterior antes de avançar.' });
+    }
+  }
+
+  const module = minicourseModules[moduleIndex];
+  const answers = req.body?.answers;
+  if (!Array.isArray(answers) || answers.length !== module.correctOptions.length
+    || answers.some((answer) => !Number.isInteger(answer) || answer < 0 || answer > 2)) {
+    return res.status(400).json({ code: 'INVALID_ANSWERS', message: 'Responda cada questão do módulo usando uma alternativa válida.' });
+  }
+
+  const { data: completedLessons, error: lessonsError } = await supabase
+    .from('user_minicourse_lessons')
+    .select('lesson_id')
+    .eq('user_id', req.user.id)
+    .in('lesson_id', module.lessonIds);
+  if (lessonsError) return handleDatabaseError(res, lessonsError);
+  const lessonsComplete = completedLessons.length === module.lessonIds.length;
+  const correct = answers.filter((answer, index) => answer === module.correctOptions[index]).length;
+  const score = Math.round((correct / module.correctOptions.length) * 100);
+  const passed = score >= 70 && lessonsComplete;
+  const { data: existing, error: existingError } = await supabase
+    .from('user_minicourse_modules')
+    .select('best_score, attempts, passed_at')
+    .eq('user_id', req.user.id)
+    .eq('module_id', module.id)
+    .maybeSingle();
+  if (existingError) return handleDatabaseError(res, existingError);
+
+  const now = new Date().toISOString();
+  const { error: saveError } = await supabase
+    .from('user_minicourse_modules')
+    .upsert({
+      user_id: req.user.id,
+      module_id: module.id,
+      best_score: Math.max(existing?.best_score || 0, score),
+      last_score: score,
+      last_correct: correct,
+      question_count: module.correctOptions.length,
+      attempts: (existing?.attempts || 0) + 1,
+      passed_at: existing?.passed_at || (passed ? now : null),
+      updated_at: now,
+    }, { onConflict: 'user_id,module_id' });
+  if (saveError) return handleDatabaseError(res, saveError);
+
+  const completion = await completeMinicourseIfEligible(req.user.id);
+  if (completion.error) return handleDatabaseError(res, completion.error);
+  const { progress, error } = await loadMinicourseProgress(req.user.id);
+  if (error) return handleDatabaseError(res, error);
+  res.json({
+    score,
+    correct,
+    total: module.correctOptions.length,
+    passed: Boolean(existing?.passed_at) || passed,
+    lessonsComplete,
+    courseCompleted: progress.courseCompleted,
+    progress,
+  });
 }));
 
 app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
@@ -328,17 +562,51 @@ app.get('/api/v1/cycles/:id', ensureAuth, asyncRoute(async (req, res) => {
   res.json({ item: toCycle(data) });
 }));
 
+app.post('/api/v1/cycles/:id/refresh-stage', ensureAuth, asyncRoute(async (req, res) => {
+  const { data: cycle, error } = await getCycle(req.params.id, req.user.id);
+  if (error) return handleDatabaseError(res, error);
+  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
+
+  const nextState = cycle.state === 'INITIAL_VIDEO'
+    ? 'INITIAL_QUIZ'
+    : cycle.state === 'FINAL_VIDEO'
+      ? 'FINAL_QUIZ'
+      : cycle.state;
+  if (nextState === cycle.state) return res.json({ item: toCycle(cycle) });
+
+  const { data, error: updateError } = await supabase
+    .from('user_cycles')
+    .update({ state: nextState, state_updated_at: new Date().toISOString() })
+    .eq('id', cycle.id)
+    .eq('user_id', req.user.id)
+    .eq('status', 'ACTIVE')
+    .eq('state', cycle.state)
+    .select('*')
+    .maybeSingle();
+  if (updateError) return handleDatabaseError(res, updateError);
+  if (data) return res.json({ item: toCycle(data) });
+
+  const refreshed = await getCycle(cycle.id, req.user.id);
+  if (refreshed.error) return handleDatabaseError(res, refreshed.error);
+  res.json({ item: toCycle(refreshed.data) });
+}));
+
 app.post('/api/v1/cycles/:id/video-events', ensureAuth, asyncRoute(async (req, res) => {
   const { data: cycle, error: cycleError } = await getCycle(req.params.id, req.user.id);
   if (cycleError) return handleDatabaseError(res, cycleError);
   if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
+
+  if (!['INITIAL_VIDEO', 'FINAL_VIDEO'].includes(cycle.state)) {
+    return res.status(409).json({ code: 'VIDEO_NOT_REQUIRED', message: 'A reprodução não está liberada nesta etapa do ciclo.' });
+  }
 
   const events = req.body?.events;
   if (!Array.isArray(events) || events.length < 1 || events.length > 100) {
     return res.status(400).json({ code: 'INVALID_EVENTS', message: 'Envie de 1 a 100 eventos de vídeo.' });
   }
 
-  const stage = cycle.state.startsWith('FINAL_') ? 'FINAL' : 'INITIAL';
+  const stage = cycle.state === 'FINAL_VIDEO' ? 'FINAL' : 'INITIAL';
+
   const rows = [];
   for (const event of events) {
     const eventType = String(event.type || '').toUpperCase();
@@ -346,6 +614,7 @@ app.post('/api/v1/cycles/:id/video-events', ensureAuth, asyncRoute(async (req, r
     const playbackRate = Number(event.playbackRate || 1);
     if (!['PLAY', 'PAUSE', 'SEEK', 'ENDED', 'HEARTBEAT'].includes(eventType)
       || !Number.isFinite(position) || position < 0
+      || position > 24 * 60 * 60
       || !Number.isFinite(playbackRate) || playbackRate <= 0 || playbackRate > 2) {
       return res.status(400).json({ code: 'INVALID_EVENT', message: 'Um ou mais eventos de vídeo são inválidos.' });
     }
@@ -362,8 +631,37 @@ app.post('/api/v1/cycles/:id/video-events', ensureAuth, asyncRoute(async (req, r
   const { error: insertError } = await supabase.from('video_watch_events').insert(rows);
   if (insertError) return handleDatabaseError(res, insertError);
 
+  const { data: watchEvents, error: watchEventsError } = await supabase
+    .from('video_watch_events')
+    .select('event_type, position_seconds, playback_rate, server_ts')
+    .eq('cycle_id', cycle.id)
+    .eq('stage', stage)
+    .order('server_ts', { ascending: true });
+  if (watchEventsError) return handleDatabaseError(res, watchEventsError);
+
+  const uniqueSecondsWatched = calculateUniqueWatchedSeconds(watchEvents);
+  const completed = hasVideoEnded(rows);
+  const { data: previousProgress, error: progressReadError } = await supabase
+    .from('video_progress')
+    .select('completed_at')
+    .eq('cycle_id', cycle.id)
+    .eq('stage', stage)
+    .maybeSingle();
+  if (progressReadError) return handleDatabaseError(res, progressReadError);
+
+  const { error: progressError } = await supabase
+    .from('video_progress')
+    .upsert({
+      cycle_id: cycle.id,
+      stage,
+      unique_seconds_watched: uniqueSecondsWatched,
+      completed_at: completed ? (previousProgress?.completed_at || new Date().toISOString()) : previousProgress?.completed_at || null,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'cycle_id,stage' });
+  if (progressError) return handleDatabaseError(res, progressError);
+
   let updatedCycle = cycle;
-  if (rows.some((event) => event.event_type === 'ENDED')) {
+  if (completed) {
     const nextState = cycle.state === 'INITIAL_VIDEO'
       ? 'INITIAL_QUIZ'
       : cycle.state === 'FINAL_VIDEO'
@@ -403,7 +701,52 @@ app.get('/api/v1/cycles/:id/video-progress', ensureAuth, asyncRoute(async (req, 
   res.json({ items: data });
 }));
 
-app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) => {
+// Progresso de leitura para debates escritos (equivalente ao video-events)
+app.post('/api/v1/cycles/:id/reading-events', ensureAuth, asyncRoute(async (req, res) => {
+  const { data: cycle, error: cycleError } = await getCycle(req.params.id, req.user.id);
+  if (cycleError) return handleDatabaseError(res, cycleError);
+  if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
+  if (!['INITIAL_VIDEO', 'FINAL_VIDEO'].includes(cycle.state)) {
+    return res.status(409).json({ code: 'CYCLE_STATE_INVALID', message: 'A leitura não está disponível nesta etapa.' });
+  }
+
+  const percent = Number(req.body?.percent);
+  const completed = Boolean(req.body?.completed);
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    return res.status(400).json({ code: 'INVALID_PERCENT', message: 'Percentual de leitura inválido.' });
+  }
+
+  const { error: progressError } = await supabase
+    .from('reading_progress')
+    .upsert({
+      cycle_id: cycle.id,
+      stage: cycle.state,
+      unique_percent: Math.round(percent),
+      completed_at: completed ? new Date().toISOString() : null,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'cycle_id,stage' });
+  if (progressError) return handleDatabaseError(res, progressError);
+
+  let updatedCycle = cycle;
+  // Só avança a etapa quando o usuário confirmar 100% da leitura
+  if (completed && Math.round(percent) >= 100) {
+    const nextState = cycle.state === 'INITIAL_VIDEO' ? 'INITIAL_QUIZ' : cycle.state === 'FINAL_VIDEO' ? 'FINAL_QUIZ' : cycle.state;
+    if (nextState !== cycle.state) {
+      const { data, error } = await supabase
+        .from('user_cycles')
+        .update({ state: nextState, state_updated_at: new Date().toISOString() })
+        .eq('id', cycle.id)
+        .eq('user_id', req.user.id)
+        .eq('state', cycle.state)
+        .select('*')
+        .maybeSingle();
+      if (error) return handleDatabaseError(res, error);
+      if (data) updatedCycle = data;
+    }
+  }
+
+  res.json({ ok: true, cycle: toCycle(updatedCycle) });
+}));
   const { data: cycle, error: cycleError } = await getCycle(req.params.id, req.user.id);
   if (cycleError) return handleDatabaseError(res, cycleError);
   if (!cycle) return res.status(404).json({ code: 'CYCLE_NOT_FOUND', message: 'Ciclo não encontrado.' });
@@ -428,6 +771,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
 
   let attempt = existing;
   let orderRows;
+  let createdAttempt = false;
   if (attempt) {
     if (attempt.status !== 'IN_PROGRESS') {
       return res.status(409).json({ code: 'ATTEMPT_ALREADY_SUBMITTED', message: 'Esta tentativa já foi enviada.' });
@@ -439,6 +783,9 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
       .order('position');
     if (error) return handleDatabaseError(res, error);
     orderRows = data;
+    if (!orderRows.length) {
+      return res.status(409).json({ code: 'ATTEMPT_INITIALIZING', message: 'A avaliação está sendo preparada. Tente novamente em instantes.' });
+    }
   } else {
     const idempotencyKey = req.body?.idempotencyKey || `${cycle.id}:${attemptType}`;
     const { data, error } = await supabase
@@ -451,26 +798,53 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
       })
       .select('id, cycle_id, quiz_id, attempt_type, status, started_at')
       .single();
-    if (error) return handleDatabaseError(res, error);
-    attempt = data;
+    if (error?.code === '23505') {
+      const { data: concurrentAttempt, error: recoveryError } = await supabase
+        .from('quiz_attempts')
+        .select('id, cycle_id, quiz_id, attempt_type, status, started_at')
+        .eq('cycle_id', cycle.id)
+        .eq('attempt_type', attemptType)
+        .maybeSingle();
+      if (recoveryError) return handleDatabaseError(res, recoveryError);
+      if (!concurrentAttempt) return handleDatabaseError(res, error);
+      if (concurrentAttempt.status !== 'IN_PROGRESS') {
+        return res.status(409).json({ code: 'ATTEMPT_ALREADY_SUBMITTED', message: 'Esta tentativa já foi enviada.' });
+      }
 
-    const { data: questions, error: questionsError } = await supabase
-      .from('questions')
-      .select('id, question_options(id)')
-      .eq('quiz_id', cycle.quiz_id);
-    if (questionsError) return handleDatabaseError(res, questionsError);
-    if (!questions.length) {
-      return res.status(409).json({ code: 'QUIZ_EMPTY', message: 'O questionário aprovado não possui questões.' });
+      attempt = concurrentAttempt;
+      const { data: concurrentOrder, error: concurrentOrderError } = await supabase
+        .from('attempt_question_order')
+        .select('question_id, position, option_order')
+        .eq('attempt_id', attempt.id)
+        .order('position');
+      if (concurrentOrderError) return handleDatabaseError(res, concurrentOrderError);
+      orderRows = concurrentOrder;
+      if (!orderRows.length) {
+        return res.status(409).json({ code: 'ATTEMPT_INITIALIZING', message: 'A avaliação está sendo preparada. Tente novamente em instantes.' });
+      }
+    } else {
+      if (error) return handleDatabaseError(res, error);
+      attempt = data;
+      createdAttempt = true;
+
+      const { data: questions, error: questionsError } = await supabase
+        .from('questions')
+        .select('id, question_options(id)')
+        .eq('quiz_id', cycle.quiz_id);
+      if (questionsError) return handleDatabaseError(res, questionsError);
+      if (!questions.length) {
+        return res.status(409).json({ code: 'QUIZ_EMPTY', message: 'O questionário aprovado não possui questões.' });
+      }
+
+      orderRows = shuffle(questions).map((question, index) => ({
+        attempt_id: attempt.id,
+        question_id: question.id,
+        position: index + 1,
+        option_order: shuffle(question.question_options.map((option) => option.id)),
+      }));
+      const { error: orderError } = await supabase.from('attempt_question_order').insert(orderRows);
+      if (orderError) return handleDatabaseError(res, orderError);
     }
-
-    orderRows = shuffle(questions).map((question, index) => ({
-      attempt_id: attempt.id,
-      question_id: question.id,
-      position: index + 1,
-      option_order: shuffle(question.question_options.map((option) => option.id)),
-    }));
-    const { error: orderError } = await supabase.from('attempt_question_order').insert(orderRows);
-    if (orderError) return handleDatabaseError(res, orderError);
   }
 
   const questionIds = (orderRows || []).map((row) => row.question_id);
@@ -494,7 +868,7 @@ app.post('/api/v1/cycles/:id/attempts', ensureAuth, asyncRoute(async (req, res) 
     };
   });
 
-  res.status(existing ? 200 : 201).json({
+  res.status(createdAttempt ? 201 : 200).json({
     item: {
       id: attempt.id,
       cycleId: attempt.cycle_id,
@@ -589,7 +963,16 @@ app.post('/api/v1/attempts/:id/submit', ensureAuth, asyncRoute(async (req, res) 
   const correct = answerRows.filter((answer) => answer.is_correct).length;
   const score = Math.round((correct / answerRows.length) * 100);
   const submittedAt = new Date().toISOString();
-  const nextState = attempt.attempt_type === 'INITIAL' ? 'FINAL_QUIZ' : 'COMPLETED';
+  let nextState = 'COMPLETED';
+  if (attempt.attempt_type === 'INITIAL') {
+    const { data: courseCompletion, error: completionError } = await supabase
+      .from('user_minicourse_completions')
+      .select('user_id')
+      .eq('user_id', req.user.id)
+      .maybeSingle();
+    if (completionError) return handleDatabaseError(res, completionError);
+    nextState = courseCompletion ? 'FINAL_VIDEO' : 'LEARNING';
+  }
   const { error: updateAttemptError } = await supabase
     .from('quiz_attempts')
     .update({
@@ -693,19 +1076,32 @@ app.get('/api/v1/reports/me', ensureAuth, asyncRoute(async (req, res) => {
     .order('started_at', { ascending: false });
   if (error) return handleDatabaseError(res, error);
 
-  res.json({
-    items: data.map((attempt) => ({
-      id: attempt.id,
-      attemptType: attempt.attempt_type,
-      status: attempt.status,
-      score: attempt.score,
-      startedAt: attempt.started_at,
+  const attemptsByCycle = new Map();
+  for (const attempt of data) {
+    if (attempt.status !== 'SUBMITTED' || attempt.score == null) continue;
+    const cycle = attempt.user_cycles;
+    const pair = attemptsByCycle.get(cycle.id) || {
+      cycleId: cycle.id,
+      cycleNumber: cycle.cycle_number,
+      videoId: cycle.video_id,
+      videoTitle: cycle.videos?.title || 'Debate',
+    };
+    pair[attempt.attempt_type.toLowerCase()] = {
+      score: Number(attempt.score),
       submittedAt: attempt.submitted_at,
-      cycleId: attempt.user_cycles.id,
-      cycleNumber: attempt.user_cycles.cycle_number,
-      videoId: attempt.user_cycles.video_id,
-      videoTitle: attempt.user_cycles.videos?.title,
-    })),
+    };
+    attemptsByCycle.set(cycle.id, pair);
+  }
+  const items = [...attemptsByCycle.values()]
+    .filter((pair) => pair.initial && pair.final)
+    .map((pair) => ({
+      ...pair,
+      difference: pair.final.score - pair.initial.score,
+    }))
+    .sort((left, right) => new Date(right.final.submittedAt) - new Date(left.final.submittedAt));
+
+  res.json({
+    items,
   });
 }));
 
@@ -741,55 +1137,84 @@ app.get('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req, 
 }));
 
 app.post('/api/v1/admin/videos', ensureAuth, ensureAdmin, asyncRoute(async (req, res) => {
-  const { title, description, youtubeUrl, duration, language, rightsBasis, categories = [] } = req.body || {};
-  if (!title || !youtubeUrl || !rightsBasis || !Number.isInteger(Number(duration)) || Number(duration) <= 0) {
+  const { title, description, mediaType = 'VIDEO', contentText, youtubeUrl, duration, language, rightsBasis, categories = [], difficultyLevel, equivalenceGroup } = req.body || {};
+  const normalizedMediaType = String(mediaType).toUpperCase() === 'TEXT' ? 'TEXT' : 'VIDEO';
+
+  if (!title || !rightsBasis) {
     return res.status(400).json({
       code: 'INVALID_INPUT',
-      message: 'Informe título, URL, duração positiva e declaração da base de direitos do conteúdo.',
+      message: 'Informe título e declaração da base de direitos do conteúdo.',
     });
   }
 
-  let youtubeId;
-  try {
-    const url = new URL(youtubeUrl);
-    if (url.hostname === 'youtu.be') youtubeId = url.pathname.slice(1);
-    else if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname)) youtubeId = url.searchParams.get('v');
-  } catch {
-    return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'Informe uma URL válida do YouTube.' });
-  }
-  if (!youtubeId || !/^[A-Za-z0-9_-]{11}$/.test(youtubeId)) {
-    return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'A URL não contém um ID válido de vídeo do YouTube.' });
-  }
-  const { data: existingVideo, error: existingVideoError } = await supabase
-    .from('videos')
-    .select('id, title, status')
-    .eq('youtube_id', youtubeId)
-    .maybeSingle();
-  if (existingVideoError) return handleDatabaseError(res, existingVideoError);
-  if (existingVideo) {
-    return res.status(409).json({
-      code: 'VIDEO_ALREADY_EXISTS',
-      message: `Este vídeo já está cadastrado como “${existingVideo.title}” (${existingVideo.status.toLowerCase()}).`,
+  if (normalizedMediaType === 'TEXT') {
+    if (typeof contentText !== 'string' || contentText.trim().length < 50) {
+      return res.status(400).json({
+        code: 'INVALID_CONTENT_TEXT',
+        message: 'Debates escritos precisam de um texto com pelo menos 50 caracteres.',
+      });
+    }
+  } else if (!youtubeUrl || !Number.isInteger(Number(duration)) || Number(duration) <= 0) {
+    return res.status(400).json({
+      code: 'INVALID_INPUT',
+      message: 'Informe URL, duração positiva e declaração da base de direitos do conteúdo.',
     });
   }
+
+  let youtubeId = null;
+  let youtubeUrlValue = null;
+  if (normalizedMediaType === 'VIDEO') {
+    try {
+      const url = new URL(youtubeUrl);
+      if (url.hostname === 'youtu.be') youtubeId = url.pathname.slice(1);
+      else if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname)) youtubeId = url.searchParams.get('v');
+    } catch {
+      return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'Informe uma URL válida do YouTube.' });
+    }
+    if (!youtubeId || !/^[A-Za-z0-9_-]{11}$/.test(youtubeId)) {
+      return res.status(400).json({ code: 'INVALID_YOUTUBE_URL', message: 'A URL não contém um ID válido de vídeo do YouTube.' });
+    }
+    youtubeUrlValue = youtubeUrl;
+    const { data: existingVideo, error: existingVideoError } = await supabase
+      .from('videos')
+      .select('id, title, status')
+      .eq('youtube_id', youtubeId)
+      .maybeSingle();
+    if (existingVideoError) return handleDatabaseError(res, existingVideoError);
+    if (existingVideo) {
+      return res.status(409).json({
+        code: 'VIDEO_ALREADY_EXISTS',
+        message: `Este vídeo já está cadastrado como “${existingVideo.title}” (${existingVideo.status.toLowerCase()}).`,
+      });
+    }
+  }
+
   if (!Array.isArray(categories) || categories.some((category) => typeof category !== 'string' || !category.trim())) {
     return res.status(400).json({ code: 'INVALID_CATEGORIES', message: 'Categorias inválidas.' });
   }
+
+  const normalizedDifficulty = Number.isInteger(Number(difficultyLevel)) && Number(difficultyLevel) >= 1 && Number(difficultyLevel) <= 5
+    ? Number(difficultyLevel)
+    : 1;
 
   const { data, error } = await supabase
     .from('videos')
     .insert({
       title,
       description: description || '',
-      youtube_url: youtubeUrl,
+      media_type: normalizedMediaType,
+      content_text: normalizedMediaType === 'TEXT' ? contentText.trim() : null,
+      youtube_url: youtubeUrlValue,
       youtube_id: youtubeId,
-      duration_seconds: Number(duration),
+      duration_seconds: normalizedMediaType === 'TEXT' ? 0 : Number(duration),
       language: language || 'pt-BR',
       rights_basis: rightsBasis,
+      difficulty_level: normalizedDifficulty,
+      equivalence_group: typeof equivalenceGroup === 'string' && equivalenceGroup.trim() ? equivalenceGroup.trim() : null,
       status: 'DRAFT',
       created_by: req.user.id,
     })
-    .select('id, title, description, youtube_url, youtube_id, duration_seconds, language, status, embeddable')
+    .select('id, title, description, media_type, content_text, youtube_url, youtube_id, duration_seconds, language, status, embeddable, difficulty_level, equivalence_group')
     .single();
   if (error?.code === '23505') {
     return res.status(409).json({

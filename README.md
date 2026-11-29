@@ -41,6 +41,7 @@ O comando compila o Vue/Tailwind e serve a aplicação e a API em `http://localh
 2. No **SQL Editor**, execute [backend/database/schema.sql](./backend/database/schema.sql).
    - Execute também [backend/database/migrations/002_manual_quiz_creation.sql](./backend/database/migrations/002_manual_quiz_creation.sql) para habilitar a gravação transacional de questionários criados no painel.
    - Se o projeto já tinha o esquema instalado, execute também [backend/database/migrations/001_profiles_management.sql](./backend/database/migrations/001_profiles_management.sql) para habilitar as configurações de cadastro usadas pela página Perfis.
+   - Execute [backend/database/migrations/003_user_minicourse_progress.sql](./backend/database/migrations/003_user_minicourse_progress.sql) em projetos existentes para persistir o progresso e a conclusão do minicurso.
 3. Configure no `.env` as variáveis de [`.env.example`](./.env.example). A chave `SUPABASE_SECRET_KEY` fica exclusivamente no servidor.
 4. Em **Authentication → Providers → Email**, habilite a confirmação de e-mail e configure SMTP para envio das mensagens em produção.
 5. Em **Authentication → URL Configuration**, permita os endereços de retorno locais e de produção. Defina `APP_BASE_URL` como a origem aberta no navegador (no desenvolvimento, `http://localhost:5173`; em produção, a URL publicada). Essa origem é usada para os links de confirmação e de convite.
@@ -61,10 +62,12 @@ Depois disso, administradores autenticados podem convidar outras pessoas na seç
 - A exclusão de perfil é lógica: bloqueia o acesso sem apagar os dados históricos. A mesma página permite habilitar/desabilitar o cadastro público; convites de administradores continuam disponíveis.
 - Quando a confirmação está exigida, ela também precisa estar habilitada em **Supabase → Authentication → Providers → Email**. Quando está desativada, a criação de contas confirmadas é feita pela API administrativa no servidor; a chave secreta nunca é exposta ao navegador.
 - A página `/admin/content` permite cadastrar e gerenciar debates do YouTube. Os registros começam como rascunho e podem ser publicados pelo administrador.
-- A área do estudante `/app/curso` oferece um minicurso progressivo sobre identificação de falácias, com aulas, avaliações e consulta rápida. O progresso fica salvo localmente no navegador e separado por usuário.
+- O ciclo do estudante é: assistir ao debate e responder ao questionário inicial; concluir o minicurso obrigatório uma vez por usuário; reassistir ao mesmo debate e responder ao questionário final. A API valida as transições e a conclusão do curso.
+- A área `/app/curso` oferece um minicurso progressivo com quatro módulos, aulas e avaliações. As aulas concluídas e aprovações (mínimo de 70% por módulo) ficam salvas na conta; o curso só é concluído quando todos os módulos e aulas forem concluídos.
+- A página `/app/relatorio` compara os resultados inicial e final de cada ciclo concluído, preservando o histórico de ciclos anteriores.
 - Na seção **Questionários** do painel `/admin`, administradores podem criar questionários manualmente e enviá-los para revisão. Eles só ficam disponíveis aos usuários depois de aprovados; geração por IA não faz parte deste fluxo.
 - O minicurso é o conteúdo formativo da plataforma; não há videoaulas.
 
 ## Escopo e limites
 
-O projeto mantém os fluxos atuais de debates, avaliações, relatórios e revisão administrativa, mas ainda é um protótipo. A especificação prevê regras que precisam de implementação adicional antes do uso público, especialmente validação confiável do progresso de reprodução, transações atômicas de tentativas, processamento real da fila de IA e atendimento completo a solicitações LGPD.
+O projeto mantém os fluxos atuais de debates, avaliações, relatórios e revisão administrativa, mas ainda é um protótipo. Os eventos do player do YouTube são registrados para acompanhamento, mas não bloqueiam questionários: o usuário pode avançar pela ação “Atualizar etapa”. Transações atômicas de tentativas, processamento real da fila de IA e atendimento completo a solicitações LGPD ainda precisam de implementação adicional antes do uso público.

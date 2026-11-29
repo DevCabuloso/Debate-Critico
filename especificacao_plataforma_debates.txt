@@ -119,10 +119,10 @@ Critério de
 visualização
 Ficou em aberto; sem ele o progresso é
 decorativo.
-Proposta: 90% de segundos únicos assistidos,
-heartbeat a cada 10 s, velocidade de até 2x, saltos
-para frente não contam, validação de plausibilidade no
-backend (Seção 5.2).
+Eventos do player são registrados para acompanhamento,
+mas não há percentual mínimo de reprodução. O usuário
+pode avançar para o questionário pela ação “Atualizar
+etapa”.
 9
 Fila de jobs
 Fila em PostgreSQL sem definição de
@@ -333,9 +333,9 @@ Registra eventos e valida o critério de conclusão.
 Responde ao questionário.
 Persiste ordem sorteada, respostas, versão e pontuação
 inicial.
-5. Aulas
-Conclui os conteúdos obrigatórios.
-Registra conclusão por aula e módulo.
+5. Minicurso
+Conclui os conteúdos e aprova os módulos uma única vez por usuário, após a primeira avaliação inicial.
+Registra conclusão por aula e módulo na conta do usuário.
 6. Segunda
 visualização
 Reassiste ao mesmo debate.
@@ -370,9 +370,8 @@ Estado
 Condição de entrada
 Próximo estado
 LEARNING
-Tentativa inicial enviada.
-FINAL_VIDEO quando todas as aulas obrigatórias
-estiverem concluídas.
+Tentativa inicial enviada e minicurso ainda não concluído.
+FINAL_VIDEO quando o minicurso obrigatório for concluído. Se já estiver concluído, a avaliação inicial enviada libera FINAL_VIDEO diretamente.
 FINAL_VIDEO
 Aulas obrigatórias concluídas.
 FINAL_QUIZ quando a segunda visualização for
@@ -395,8 +394,8 @@ Toda transição é executada em transação no backend, com registro de data e 
 retornam erro 409.
 3.2. Regras de conclusão
   A avaliação inicial só é liberada após o critério de primeira visualização.
- A trilha indica quais aulas são obrigatórias para o ciclo (globais e por categoria do debate).
- A avaliação final só é liberada após a conclusão das aulas e da segunda visualização.
+ O minicurso completo é obrigatório uma única vez por usuário, após uma avaliação inicial. Todos os módulos e aulas devem ser concluídos; cada módulo exige pelo menos 70%.
+ A avaliação final só é liberada após a conclusão do minicurso e da segunda visualização do mesmo debate.
  Cada ciclo tem no máximo uma tentativa inicial e uma final.
  Tentativa enviada não pode ser editada. Tentativa iniciada e não enviada pode ser retomada com a mesma
 ordem [v1.1].
@@ -449,14 +448,13 @@ origem dos direitos e status.
 pelas políticas do YouTube.
  Permitir edição, arquivamento e publicação pelo administrador (exclusão lógica).
  Não baixar nem armazenar vídeos de terceiros sem autorização.
-Critério de conclusão de visualização [v1.1] (padrão proposto):
+ Registro de visualização [regra atual]:
   O cliente envia eventos (play, pause, seek, ended, heartbeat a cada 10 s) com posição e timestamp.
- O backend consolida intervalos de segundos únicos efetivamente reproduzidos; saltos para frente não
-contam.
- Conclusão = 90% dos segundos únicos da duração, com velocidade de reprodução até 2x.
- Plausibilidade: tempo reproduzido não pode exceder o tempo real decorrido multiplicado pela velocidade;
-eventos suspeitos são marcados para análise.
- A conclusão é calculada pelo backend e registrada em video_progress; o frontend apenas exibe o resultado.
+  O backend consolida intervalos de segundos únicos para acompanhamento; saltos não são contabilizados
+ como tempo assistido.
+  A reprodução não condiciona o questionário. “Atualizar etapa” libera a avaliação sem percentual mínimo
+ e sem exigir que o vídeo tenha terminado.
+  A conclusão do minicurso continua obrigatória antes da etapa final dos ciclos.
 5.3. Questionários
   Questões de múltipla escolha com enunciado, alternativas, explicação, categoria, dificuldade e referência
 temporal.
@@ -1175,7 +1173,7 @@ Questionário não fica disponível ao público antes da aprovação.
 AC-08
 Usuário assiste ao vídeo e só então recebe a avaliação inicial.
 AC-09
-Usuário conclui aulas obrigatórias antes de liberar a etapa final.
+Usuário conclui uma vez o minicurso completo, após sua primeira avaliação inicial, antes de liberar qualquer etapa final.
 AC-10
 Segunda visualização é registrada antes da avaliação final.
 AC-11
@@ -1301,9 +1299,8 @@ Padrão proposto
 Situação
 Critério de visualização
 concluída
-90% de segundos únicos; velocidade até 2x; saltos para frente não
-contam.
-Confirmar
+Sem percentual mínimo; avançar para o questionário pela ação “Atualizar etapa”.
+Confirmado
 Questões por debate
 15 (mínimo 10, máximo 20), distribuídas entre categorias e
 dificuldades.

@@ -25,7 +25,7 @@ A plataforma deve ajudar estudantes, públicos gerais e equipes de conteúdo a:
 
 ### 3. Ciclos e aprendizagem
 - cada usuário pode iniciar um ciclo por debate;
-- há avaliação inicial, aulas obrigatórias e segunda visualização;
+- há avaliação inicial, minicurso obrigatório uma vez por usuário e segunda visualização do mesmo debate;
 - a plataforma registra estado, ordem e resultados;
 - transições de estado devem ser validadas no backend.
 
@@ -36,7 +36,7 @@ A plataforma deve ajudar estudantes, públicos gerais e equipes de conteúdo a:
 - respostas enviadas por identificador da alternativa.
 
 ### 5. Relatórios
-- relatório do usuário por ciclo e por debate;
+- relatório do usuário compara avaliações inicial/final em cada ciclo concluído;
 - métricas de ganho normalizado e taxa de abandono;
 - visão administrativa com indicadores agregados.
 
