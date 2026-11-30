@@ -42,7 +42,7 @@ function asyncRoute(handler) {
 }
 
 function handleDatabaseError(res, error) {
-  console.error('Supabase request failed:', error.message);
+  console.error('Supabase request failed:', error.message, error.code || '', error.details || '', error.hint || '');
   return res.status(500).json({
     code: 'DATABASE_ERROR',
     message: 'Não foi possível concluir a operação no banco de dados.',
@@ -1405,27 +1405,28 @@ app.patch('/api/v1/admin/videos/:id', ensureAuth, ensureAdmin, asyncRoute(async 
   if (youtubeUrl !== undefined) updateData.youtube_url = youtubeUrl.trim();
   if (duration !== undefined) updateData.duration_seconds = Number(duration);
   if (categories !== undefined) {
-    updateData.categories = categories;
     const catRows = await supabase.from('video_categories').select('id, name').in('name', categories.filter(Boolean));
     if (catRows.error) return handleDatabaseError(res, catRows.error);
     const knownNames = new Set((catRows.data || []).map(c => c.name));
-    for (const name of categories.filter(Boolean)) {
-      if (!knownNames.has(name)) {
-        const { data: inserted } = await supabase.from('video_categories').insert({ name }).select('id').single();
-        if (!inserted) return handleDatabaseError(res, { message: `Não foi possível criar categoria "${name}"` });
-        knownNames.add(name);
-      }
-    }
-    // Atualizar relações categoria-vídeo
     const catByName = Object.fromEntries((catRows.data || []).map(c => [c.name, c.id]));
     for (const name of categories.filter(Boolean)) {
-      if (!catByName[name]) continue;
-      await supabase.from('video_category_relations').delete().eq('video_id', videoId);
+      if (!knownNames.has(name)) {
+        const { data: inserted, error: insertError } = await supabase.from('video_categories').insert({ name }).select('id, name').single();
+        if (insertError) return handleDatabaseError(res, insertError);
+        if (inserted) {
+          catByName[name] = inserted.id;
+          knownNames.add(name);
+        }
+      }
     }
+    // Limpar relações antigas e inserir novas
+    const { error: delError } = await supabase.from('video_category_relations').delete().eq('video_id', videoId);
+    if (delError) return handleDatabaseError(res, delError);
     for (const name of categories.filter(Boolean)) {
       const catId = catByName[name];
       if (!catId) continue;
-      await supabase.from('video_category_relations').upsert({ video_id: videoId, category_id: catId }, { onConflict: 'video_id,category_id' });
+      const { error: relError } = await supabase.from('video_category_relations').upsert({ video_id: videoId, category_id: catId }, { onConflict: 'video_id,category_id' });
+      if (relError) return handleDatabaseError(res, relError);
     }
   }
   if (difficultyLevel !== undefined) updateData.difficulty_level = Number(difficultyLevel);

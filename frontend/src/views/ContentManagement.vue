@@ -183,7 +183,7 @@ onMounted(loadAll);
             <label class="field-label sm:col-span-2">Descrição<textarea v-model="debate.description" class="field" rows="3"></textarea></label>
             <label class="field-label sm:col-span-2">Base de direitos / autorização<input v-model="debate.rightsBasis" class="field" maxlength="1000" placeholder="Ex.: licença ou autorização do titular" required /></label>
           </div>
-          <div><button class="secondary-button text-sm" v-if="editingId" @click="editingId = null">Cancelar edição</button><button class="primary-button" type="submit">{{ editingId ? 'Atualizar debate' : 'Salvar como rascunho' }}</button></div>
+          <div><button class="secondary-button text-sm" v-if="editingId" @click="editingId = null; tab = 'library'">Voltar à lista</button><button class="primary-button" type="submit">{{ editingId ? 'Atualizar debate' : 'Salvar como rascunho' }}</button></div>
         </form>
 
         <section v-else class="mt-5 grid gap-7">
