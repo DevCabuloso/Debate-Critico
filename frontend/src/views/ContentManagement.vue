@@ -97,6 +97,12 @@ async function editDebate(video) {
   debate.rightsBasis = video.rightsBasis || '';
   editingId.value = video.id;
   tab.value = 'debate';
+  // Atualizar o editor TipTap com o conteúdo do debate
+  if (debate.mediaType === 'TEXT' && debate.contentText) {
+    editor.commands.setContent(debate.contentText);
+  } else {
+    editor.commands.setContent('');
+  }
 }
 
 async function changeStatus(path, title, status) {

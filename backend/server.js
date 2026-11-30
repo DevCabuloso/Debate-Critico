@@ -501,7 +501,7 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
   if (videoError) return handleDatabaseError(res, videoError);
   if (!video) return res.status(404).json({ code: 'VIDEO_NOT_FOUND', message: 'Debate não encontrado.' });
 
-  // Verificar se o usuário já concluiu o minicurso (obrigatório para novos debates após o primeiro)
+  // Verificar se o usuário já concluiu o minicurso (obrigatório para iniciar um debate que não seja o primeiro)
   const { data: minicourseCompletion } = await supabase
     .from('user_minicourse_completions')
     .select('user_id')
@@ -509,17 +509,22 @@ app.post('/api/v1/cycles', ensureAuth, asyncRoute(async (req, res) => {
     .maybeSingle();
 
   if (!minicourseCompletion) {
-    const { data: existingCycles, error: cyclesError } = await supabase
-      .from('user_cycles')
-      .select('id, video_id')
-      .eq('user_id', req.user.id)
-      .neq('video_id', videoId)
-      .limit(1);
-    if (cyclesError) return handleDatabaseError(res, cyclesError);
-    if (existingCycles && existingCycles.length > 0) {
+    // O "primeiro debate" é o debate publicado mais antigo (menor created_at).
+    // Apenas ele fica liberado sem o minicurso; os demais exigem o minicurso concluído.
+    const { data: firstVideo, error: firstError } = await supabase
+      .from('videos')
+      .select('id')
+      .eq('status', 'PUBLISHED')
+      .is('deleted_at', null)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (firstError) return handleDatabaseError(res, firstError);
+
+    if (firstVideo && firstVideo.id !== videoId) {
       return res.status(409).json({
         code: 'MINICOURSE_REQUIRED',
-        message: 'Complete o minicurso antes de iniciar um novo debate.',
+        message: 'Complete o minicurso antes de iniciar este debate.',
       });
     }
   }
